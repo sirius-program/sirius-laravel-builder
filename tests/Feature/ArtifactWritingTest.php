@@ -19,7 +19,9 @@ it('loads generated pages and trails and regenerates without duplicate registrat
     file_put_contents($target, "<?php\n// Keep this comment.\n");
     config()->set('breadcrumbs.files', $target);
     app()->register(ServiceProvider::class);
-    $answers = [$name, $name, '', '', 'no', $layout, 'create,update', '/entries', 'entries.', 'no', 'no', 'no', 'Generate'];
+    $testGroup = $layout === 'pages' ? 'Crud' : 'Custom\\Resources';
+    config()->set('sirius-builder.tests.namespace', $testGroup);
+    $answers = [$name, $name, '', '', 'no', $layout, 'create,update', '/entries', 'entries.', 'no', 'no', 'yes', 'Generate'];
 
     $run = static function (array $options = []) use ($answers): CommandTester {
         $tester = new CommandTester(Artisan::all()['make:crud']);
@@ -36,6 +38,16 @@ it('loads generated pages and trails and regenerates without duplicate registrat
         ->and(is_dir(app_path('Livewire/' . $name)))->toBeFalse();
 
     $run();
+
+    foreach (['Feature', 'Browser'] as $suite) {
+        $file = base_path('tests/' . $suite . '/' . str_replace('\\', '/', $testGroup) . '/' . $name . 'Test.php');
+        expect(file_get_contents($file))->toContain('namespace Tests\\' . $suite . '\\' . $testGroup . ';');
+    }
+
+    require app_path('Validation/' . $name . 'Validation.php');
+    expect(class_exists('App\\Validation\\' . $name . 'Validation', false))->toBeTrue()
+        ->and(file_get_contents(app_path('Actions/' . $name . '/CreateAction.php')))->toContain('\\App\\Validation\\' . $name . 'Validation::createRules');
+
     foreach (glob(app_path('Livewire/' . $name . '/*.php')) as $file) {
         require_once $file;
     }

@@ -27,11 +27,12 @@ final readonly class WizardFields
     public function __construct(private Factory $messages) {}
 
     /** @param array<string,FieldPlan> $previous
-     * @return array<string,FieldPlan>
+     * @return array{array<string, FieldPlan>, list<string>}
      */
     public function collect(TableDefinition $table, SelectedModel $model, array $previous, bool $editing): array
     {
         $fields = [];
+        $guardedColumns = [];
         foreach ($table->columns as $column) {
             $old = $previous[$column->name] ?? null;
             $suggestion = (new FieldInference)->suggest($column);
@@ -41,7 +42,9 @@ final readonly class WizardFields
                 continue;
             }
 
-            if (!confirm('Include ' . $column->name . '?', $editing ? $old !== null : $suggestion->included)) {
+            $guarded = !$model->isFillable($column->name);
+            $question = 'Include ' . $column->name . '?' . ($guarded ? ' (Not mass assignable)' : '');
+            if (!confirm($question, $editing ? $old !== null : $suggestion->included)) {
                 continue;
             }
 
@@ -87,6 +90,9 @@ final readonly class WizardFields
                         $rules[] = text(ucfirst($group) . ' rules for ' . $column->name, default: implode('|', $baseline->{$group}));
                     }
                     $fields[$column->name] = $plan->withValidation((new RuleParser)->edit($plan->validation, ...$rules));
+                    if ($guarded) {
+                        $guardedColumns[] = $column->name;
+                    }
 
                     break;
                 } catch (InvalidArgumentException $exception) {
@@ -95,6 +101,6 @@ final readonly class WizardFields
             } while (true);
         }
 
-        return $fields;
+        return [$fields, $guardedColumns];
     }
 }

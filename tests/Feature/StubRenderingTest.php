@@ -65,7 +65,7 @@ it('renders parseable PHP and rejects malformed customized PHP', function (): vo
     $context = ['namespace' => 'App\Actions', 'class' => 'CreateExample', 'parameters' => 'string $name', 'return_type' => 'string', 'body' => 'return $name;'];
     expect($renderer->render('action', $context))->toContain('function handle(string $name): string', 'return $name;')
         ->and($renderer->render('livewire', ['namespace' => 'App\Livewire', 'class' => 'IndexPage', 'members' => '', 'view' => "'example'"]))->toContain("return view('example')")
-        ->and($renderer->render('pest', ['description' => "'displays a resource'", 'body' => 'expect(true)->toBeTrue();']))->toContain("it('displays a resource'")
+        ->and($renderer->render('pest', ['namespace' => 'Tests\Feature\Crud', 'description' => "'displays a resource'", 'body' => 'expect(true)->toBeTrue();']))->toContain("it('displays a resource'")
         ->and($renderer->render('breadcrumb', ['name' => "'examples.index'", 'parameters' => '', 'body' => "\$trail->push('Examples');"]))->toContain("Breadcrumbs::for('examples.index'");
     $this->artisan('vendor:publish', ['--tag' => 'sirius-builder-stubs'])->assertSuccessful();
     file_put_contents(base_path('stubs/sirius-builder/action.stub'), "\ninvalid syntax;", FILE_APPEND);

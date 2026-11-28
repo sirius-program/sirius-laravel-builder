@@ -1,0 +1,12 @@
+<?php
+
+declare(strict_types=1);
+
+namespace %{namespace}%;
+
+use Illuminate\Validation\Rule;
+
+final class %{class}%
+{
+%{methods}%
+}

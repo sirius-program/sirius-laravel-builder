@@ -9,6 +9,11 @@ return [
         'stubs'  => 'stubs/sirius-builder',
         'routes' => 'routes/web.php',
     ],
+
+    'tests' => [
+        'namespace' => 'Crud',
+    ],
+
     'routes' => [
         'prefix'      => '',
         'name_prefix' => '',

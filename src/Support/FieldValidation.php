@@ -12,6 +12,7 @@ use Sirius\LaravelBuilder\Definitions\FieldPlan;
 use Sirius\LaravelBuilder\Definitions\FieldType;
 use Sirius\LaravelBuilder\Definitions\ValidationDefinition;
 use Sirius\LaravelBuilder\Inference\ValueNormalizer;
+use Sirius\Ui\Rules\PhoneNumber;
 
 final class FieldValidation
 {
@@ -52,11 +53,17 @@ final class FieldValidation
             $rules[] = $rule;
         }
 
+        if ($plan->field->type === FieldType::Phone) {
+            $rules[] = new PhoneNumber;
+
+            return $rules;
+        }
+
         $rules[] = static function (string $attribute, mixed $value, Closure $fail) use ($plan, $timezone): void {
             try {
                 (new ValueNormalizer)->normalize($plan, $value, $timezone);
-            } catch (InvalidArgumentException $exception) {
-                $fail->__invoke($exception->getMessage());
+            } catch (InvalidArgumentException) {
+                $fail->__invoke('validation.regex')->translate();
             }
         };
 

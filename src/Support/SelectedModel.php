@@ -39,6 +39,11 @@ final readonly class SelectedModel
         return app(SchemaInspector::class)->inspect($this->model, $table);
     }
 
+    public function isFillable(string $column): bool
+    {
+        return $this->model->isFillable($column);
+    }
+
     public function cast(string $column): ?string
     {
         return $this->model->getCasts()[$column] ?? null;

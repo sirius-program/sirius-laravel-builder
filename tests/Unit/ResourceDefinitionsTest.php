@@ -24,7 +24,7 @@ it('derives nested identity while keeping the table suggestion tied to the model
     expect($identity->actionNamespace)->toBe('App\\Actions\\Admin\\Category');
     expect($identity->viewPath)->toBe('resources/views/livewire/admin/category');
     expect($identity->viewName)->toBe('livewire.admin.category');
-    expect($identity->testPath)->toBe('tests/Feature/Crud/Admin/Category');
+    expect($identity->testPath)->toBe('tests/Feature/Crud/Admin/CategoryTest.php');
     expect($identity->routes->urlPrefix)->toBe('/admin/categories');
     expect($identity->routes->namePrefix)->toBe('admin.categories.');
     expect($identity->routes->middleware)->toBe(['auth']);

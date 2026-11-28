@@ -10,8 +10,13 @@ use Sirius\LaravelBuilder\Definitions\ModelDefinition;
 use Sirius\LaravelBuilder\Definitions\ResourceIdentity;
 use Sirius\LaravelBuilder\Definitions\RouteDefinition;
 
-final class ResourceNamer
+final readonly class ResourceNamer
 {
+    public function __construct(private string $testNamespace = 'Crud')
+    {
+        $this->validateName($this->testNamespace);
+    }
+
     public function identify(ModelDefinition $model, string $tableName, ?string $resourceName = null, string $applicationNamespace = 'App'): ResourceIdentity
     {
         if (trim($tableName) === '') {
@@ -34,7 +39,7 @@ final class ResourceNamer
             actionNamespace: $applicationNamespace . '\\Actions\\' . $name,
             viewPath: 'resources/views/livewire/' . implode('/', $viewSegments),
             viewName: 'livewire.' . implode('.', $viewSegments),
-            testPath: 'tests/Feature/Crud/' . str_replace('\\', '/', $name),
+            testPath: 'tests/Feature/' . str_replace('\\', '/', $this->testNamespace . '\\' . $name) . 'Test.php',
             routes: new RouteDefinition('/' . implode('/', $routeSegments), implode('.', $routeSegments) . '.'),
         );
     }

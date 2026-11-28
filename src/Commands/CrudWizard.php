@@ -33,7 +33,7 @@ use function Laravel\Prompts\text;
 
 final class CrudWizard
 {
-    public function run(OutputStyle $output, bool $dryRun = false): int
+    public function run(OutputStyle $output, bool $dryRun = false, ?string $requestedModel = null): int
     {
         $fieldQuestions = new WizardFields(new Factory($output));
         $models = app(ModelDiscovery::class)->discover(base_path(config('sirius-builder.paths.models')));
@@ -41,15 +41,31 @@ final class CrudWizard
             throw new InvalidArgumentException('No Eloquent models found in the configured models directory.');
         }
 
+        $testNamespace = config('sirius-builder.tests.namespace', 'Crud');
+        if (!is_string($testNamespace)) {
+            throw new InvalidArgumentException('Configure sirius-builder.tests.namespace as a PHP namespace string.');
+        }
+        $namer = new ResourceNamer($testNamespace);
+
+        $byName = array_column($models, null, 'relativeName');
+        $names = array_keys($byName);
+        $selected = null;
+        if ($requestedModel !== null) {
+            $requestedModel = trim($requestedModel);
+            $byClass = array_column($models, null, 'className');
+            $selected = $byName[$requestedModel] ?? $byClass[ltrim($requestedModel, '\\')] ?? null;
+
+            if ($selected === null) {
+                throw new InvalidArgumentException('Unknown model. Available models: ' . implode(', ', $names));
+            }
+        }
+
         do {
-            $names = array_column($models, 'relativeName');
-            $name = search('Select a model', fn (?string $query): array => array_values(array_filter($names, fn (string $name): bool => stripos($name, $query ?? '') !== false)));
-            $definition = $models[array_search($name, $names, true)];
+            $name = $selected->relativeName ?? search('Select a model', fn (?string $query): array => array_values(array_filter($names, fn (string $name): bool => stripos($name, $query ?? '') !== false)));
+            $definition = $byName[$name];
             $model = new SelectedModel($definition);
 
             do {
-                $namer = new ResourceNamer;
-
                 $resource = text(
                     'Resource name',
                     default: $definition->relativeName,
@@ -74,7 +90,7 @@ final class CrudWizard
                 );
 
                 $identity = $namer->identify($definition, $table->table, $resource);
-                $fields = $fieldQuestions->collect($table, $model, [], false);
+                [$fields, $guardedColumns] = $fieldQuestions->collect($table, $model, [], false);
                 [$operations, $layout, $routes, $policy, $scaffold, $browser, $breadcrumb] = $this->settings($definition, $identity, $model);
 
                 do {
@@ -99,7 +115,7 @@ final class CrudWizard
                     );
 
                     $manifest = (new ResourceArtifacts)->plan($review, $model->routeKey(), $scaffold, $browser);
-                    (new WizardReview)->display($output, $review, $table, $manifest, $scaffold, $breadcrumb);
+                    (new WizardReview)->display($output, $review, $table, $manifest, $scaffold, $breadcrumb, $guardedColumns);
                     $next = select('Next step', ['Edit a section', 'Restart', 'Generate', 'Cancel'], default: 'Cancel');
 
                     if ($next === 'Cancel') {
@@ -134,7 +150,7 @@ final class CrudWizard
                         (new ArtifactWriter)->apply($manifest, $approved);
                         $count = count(array_filter($manifest->files, static fn (array $file): bool => $file['before'] !== $file['after']));
                         $output->writeln('Generation complete: ' . $count . ' files changed.');
-                        $output->writeln('Run: php vendor/bin/pest ' . $identity->testPath . '/ResourceTest.php');
+                        $output->writeln('Run: php vendor/bin/pest ' . $identity->testPath);
                         $output->writeln('Persistence actions require implementation.');
 
                         return 0;
@@ -150,9 +166,9 @@ final class CrudWizard
                     }
 
                     if ($section === 'Fields') {
-                        $fields = $fieldQuestions->collect($table, $model, $fields, true);
+                        [$fields, $guardedColumns] = $fieldQuestions->collect($table, $model, $fields, true);
                     } else {
-                        [$operations,$layout,$routes,$policy,$scaffold,$browser,$breadcrumb] = $this->settings($definition, $identity, $model);
+                        [$operations, $layout, $routes, $policy, $scaffold, $browser, $breadcrumb] = $this->settings($definition, $identity, $model);
                     }
                 } while (true);
             } while (true);

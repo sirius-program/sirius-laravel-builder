@@ -15,7 +15,8 @@ use function Termwind\parse;
 
 final class WizardReview
 {
-    public function display(OutputInterface $output, ResourceDefinition $resource, TableDefinition $table, ArtifactManifest $manifest, bool $scaffold, string $breadcrumb): void
+    /** @param list<string> $guardedColumns */
+    public function display(OutputInterface $output, ResourceDefinition $resource, TableDefinition $table, ArtifactManifest $manifest, bool $scaffold, string $breadcrumb, array $guardedColumns): void
     {
         $identity = $resource->identity;
         $output->writeln(parse('<b>Review resource</b>'));
@@ -66,9 +67,15 @@ final class WizardReview
         }
 
         $warnings = $table->warnings;
+
+        if ($guardedColumns !== []) {
+            $warnings[] = 'Selected columns that are not mass assignable: ' . implode(', ', $guardedColumns) . '.';
+        }
+
         if ($resource->policy->enforce && !$resource->policy->className && !$scaffold) {
             $warnings[] = 'A policy is required before generation.';
         }
+
         foreach ((new FieldPlanner)->omittedRequired($table, array_column($resource->fields, 'column')) as $column) {
             $warnings[] = 'Supply omitted required column: ' . $column;
         }
@@ -76,13 +83,16 @@ final class WizardReview
         $this->heading($output, 'Routes & breadcrumbs');
         $this->items($output, [...$manifest->routes, 'Breadcrumbs: ' . $breadcrumb]);
         $this->heading($output, 'Planned files');
+
         foreach ($manifest->files as $path => $entry) {
             $status = $entry['before'] === null ? 'Create' : ($entry['after'] === $entry['before'] ? 'Unchanged' : 'Update');
             $this->items($output, [$status . ' ' . $path]);
         }
+
         foreach ($manifest->overwrites() as $path) {
             $warnings[] = 'File conflict: ' . $path;
         }
+
         array_push($warnings, ...$manifest->blockers);
         if ($warnings !== []) {
             $this->heading($output, 'Warnings & conflicts');

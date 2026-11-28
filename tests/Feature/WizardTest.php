@@ -32,7 +32,9 @@ it('reviews the resource through the console and leaves the application untouche
 
     $tester->setInputs([...$inputs, $transition === 'Generate' ? 'Generate' : 'Cancel']);
     expect($tester->execute([]))->toBe(0);
+
     $display = $tester->getDisplay();
+    expect($display)->not->toContain('Selected columns that are not mass assignable:');
     expect($display)->toContain('Review resource', 'wizard_entries', '.show', 'CreateAction.php')->not->toContain("\033[");
 
     if ($transition === 'Edit') {
@@ -155,3 +157,57 @@ it('keeps review sections and field details readable with and without ANSI', fun
         expect($display)->not->toContain("\033[");
     }
 })->with([false, true]);
+
+it('offers guarded columns with a warning and reviews only selected guarded columns', function (array $fillable, array $guarded): void {
+    $name = prepareWizardModel($fillable, $guarded);
+    Schema::table('wizard_entries', static function (Blueprint $table): void {
+        $table->string('nickname');
+        $table->boolean('admin')->default(false);
+    });
+
+    $tester = new CommandTester(Artisan::all()['make:crud']);
+    $guardedNickname = $guarded === ['*'] && $fillable === [];
+    $tester->setInputs([$name, $name, '', '', 'no', 'yes', '', 'text', '', '', '', 'no', 'dialogs', 'create', '', '', 'yes', 'no', 'no', 'Generate']);
+    expect($tester->execute([]))->toBe(0, $tester->getDisplay());
+
+    $output = $tester->getDisplay();
+    expect($output)->toContain('Include admin? (Not mass assignable)', 'Include id? (Not mass assignable)', 'Include nickname?')
+        ->and(str_contains($output, 'Include nickname? (Not mass assignable)'))->toBe($guardedNickname)
+        ->and(str_contains($output, 'Selected columns that are not mass assignable:'))->toBe($guardedNickname);
+    if ($guardedNickname) {
+        expect($output)->toContain('Selected columns that are not mass assignable: nickname.');
+    }
+
+    $action = file_get_contents(app_path('Actions/' . $name . '/CreateAction.php'));
+    expect($action)->toContain("'nickname'")->not->toContain("'admin'", 'MassAssignmentException', 'isFillable(');
+})->with([
+    'allowlist'     => [['nickname'], ['*']],
+    'guard list'    => [[], ['id', 'admin']],
+    'fully guarded' => [[], ['*']],
+]);
+
+it('uses the model option without showing the model picker', function (bool $qualified): void {
+    $name = prepareWizardModel();
+
+    $nested = app_path('WizardModels/Admin');
+    mkdir($nested);
+
+    $file = $nested . '/' . $name . '.php';
+    file_put_contents($file, '<?php namespace App\Models\Admin; final class ' . $name . ' extends \Illuminate\Database\Eloquent\Model { protected $table = "wizard_entries"; }');
+    require $file;
+
+    $relative = 'Admin\\' . $name;
+
+    $tester = new CommandTester(Artisan::all()['make:crud']);
+    $tester->setInputs(['', '', 'no', 'dialogs', 'delete', '', '', 'yes', 'no', 'no', 'Generate']);
+
+    expect($tester->execute(['--model' => $qualified ? '\\App\\Models\\' . $relative : $relative, '--dry-run' => true]))->toBe(0, $tester->getDisplay())
+        ->and($tester->getDisplay())->toContain($relative, 'Dry run complete')->not->toContain('Select a model');
+})->with([false, true]);
+
+it('rejects an invalid model option before asking for a resource', function (string $value): void {
+    prepareWizardModel();
+    $tester = new CommandTester(Artisan::all()['make:crud']);
+    expect($tester->execute(['--model' => $value]))->toBe(1)
+        ->and($tester->getDisplay())->toContain($value === '' ? 'Provide a model name' : 'Unknown model')->not->toContain('Resource name');
+})->with(['', 'MissingModel']);

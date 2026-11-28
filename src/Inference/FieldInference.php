@@ -27,13 +27,15 @@ final class FieldInference
             'text'                  => [FieldType::Textarea, FieldType::Richtext],
             default                 => [],
         };
+
         if (str_ends_with($column->name, '_id') && in_array($column->type, ['integer', 'string', 'uuid', 'ulid'], true)) {
             $types = in_array($column->type, ['uuid', 'ulid'], true) ? [FieldType::Select, FieldType::Text] : [FieldType::Select, FieldType::Number, FieldType::Text];
         }
 
         return new FieldSuggestion(
-            included: $column->name !== 'id' && !str_ends_with($column->name, '_at') && $column->type !== 'timestamp',
-            label: self::label($column->name), types: $types,
+            included: $column->name !== 'id' && !str_ends_with($column->name, '_at') && !str_ends_with($column->name, '_token') && $column->name !== 'token' && $column->type !== 'timestamp',
+            label: self::label($column->name),
+            types: $types,
             writable: !$column->generated && !$column->autoIncrement,
         );
     }

@@ -160,7 +160,7 @@ final readonly class FieldPlanner
         }
 
         if ($type === FieldType::Phone) {
-            $warnings[] = 'E.164 structural validation does not prove a telephone number is allocated or reachable.';
+            $warnings[] = 'Sirius UI PhoneNumber validates the international format. Reachability requires separate verification.';
         }
 
         if ($cast !== null && !in_array($cast, ['string', 'integer', 'int', 'boolean', 'bool', 'array', 'json', 'object', 'collection', 'hashed', 'date', 'datetime', 'immutable_date', 'immutable_datetime', $enum?->className], true) && !str_starts_with($cast, 'decimal:')) {

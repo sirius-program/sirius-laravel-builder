@@ -7,6 +7,8 @@ use App\Actions\Entry\DeleteAction;
 use App\Actions\Entry\ForceDeleteAction;
 use App\Actions\Entry\RestoreAction;
 use App\Actions\Entry\UpdateAction;
+use App\Livewire\Entry\CreatePage;
+use App\Livewire\Entry\EditPage;
 use App\Policies\ActionEntryPolicy;
 use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Auth\GenericUser;
@@ -18,6 +20,7 @@ use Illuminate\Support\Facades\Gate;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Schema;
 use Illuminate\Validation\ValidationException;
+use Livewire\Livewire;
 use Sirius\LaravelBuilder\Definitions\FieldType;
 use Sirius\LaravelBuilder\Definitions\ModelDefinition;
 use Sirius\LaravelBuilder\Definitions\OperationSelection;
@@ -37,6 +40,7 @@ it('executes generated actions with scoped keys, policy decisions and validated 
     Schema::create('action_entries', static function (Blueprint $table): void {
         $table->uuid('entry_key')->primary();
         $table->string('name')->unique();
+        $table->string('phone')->nullable();
         $table->string('secret');
         $table->decimal('amount', 12, 2);
         $table->json('settings');
@@ -54,6 +58,7 @@ it('executes generated actions with scoped keys, policy decisions and validated 
     foreach ($schema->columns as $column) {
         $type = match ($column->name) {
             'name'     => FieldType::Text,
+            'phone'    => FieldType::Phone,
             'secret'   => FieldType::Password,
             'amount'   => $column->type === 'float' ? FieldType::Number : FieldType::Currency,
             'settings' => FieldType::Textarea,
@@ -73,8 +78,11 @@ it('executes generated actions with scoped keys, policy decisions and validated 
     $manifest = $generator->plan($resource, 'entry_key', true, false);
     (new ArtifactWriter)->apply($manifest);
 
+    require app_path('Validation/EntryValidation.php');
+
     foreach ($manifest->files as $path => $file) {
         if (str_starts_with($path, 'app/Actions/')) {
+            expect($file['after'])->not->toContain('ColumnDefinition', 'FieldPlan', 'ActionInput::');
             expect(ArchitectureRules::violations($file['after'], 'Actions'))->toBe([]);
             require base_path($path);
         }
@@ -90,7 +98,7 @@ it('executes generated actions with scoped keys, policy decisions and validated 
     $delete = new DeleteAction;
     $restore = new RestoreAction;
     $purge = new ForceDeleteAction;
-    $input = ['name' => 'Example', 'secret' => 'my-password', 'secret_confirmation' => 'my-password', 'amount' => '1200.35', 'settings' => '{"size":3}', 'notes' => '<p onclick="bad()">Safe <strong>bold</strong></p><script>bad()</script>', 'admin' => true];
+    $input = ['name' => 'Example', 'phone' => '+628123456789', 'secret' => 'my-password', 'secret_confirmation' => 'my-password', 'amount' => '1200.35', 'settings' => '{"size":3}', 'notes' => '<p onclick="bad()">Safe <strong>bold</strong></p><script>bad()</script>', 'unselected_key' => true];
 
     expect(fn () => $create->handle($input))->toThrow(AuthorizationException::class)
         ->and(ActionEntry::count())->toBe(0);
@@ -101,9 +109,56 @@ it('executes generated actions with scoped keys, policy decisions and validated 
     });
 
     expect(fn () => $create->handle([...$input, 'secret_confirmation' => 'wrong']))->toThrow(ValidationException::class);
-    $record = $create->handle($input);
+
+    require app_path('Livewire/Entry/CreatePage.php');
+
+    $component = Livewire::test(CreatePage::class)
+        ->assertSeeHtml('wire:model.blur="form.name"')
+        ->call('validateForm')->assertHasErrors(['form.name' => 'required'])
+        ->assertSee(__('validation.required', ['attribute' => 'Name']));
+
+    $component->set('form.phone', '+123')->assertHasErrors(['form.phone'])
+        ->assertSee(__('sirius::validation.phone_number'))
+        ->set('form.phone', '+628123456789')->assertHasNoErrors(['form.phone']);
+
+    $component->set('form.secret', 'test')->call('validateForm')->assertHasErrors(['form.secret' => 'confirmed']);
+
+    app('translator')->addLines(['validation.required' => 'Kolom :attribute wajib diisi.'], 'id');
+    app()->setLocale('id');
+    Livewire::test(CreatePage::class)->call('validateForm')->assertSee('Kolom Name wajib diisi.');
+    expect(fn () => $create->handle([]))->toThrow(function (ValidationException $error): void {
+        expect($error->errors()['name'])->toContain('Kolom Name wajib diisi.');
+    });
+
+    app()->setLocale('en');
+    $component->set('form.secret_confirmation', 'test')->assertHasNoErrors(['form.secret']);
+    $record = $create->handle([...$input, 'admin' => true]);
+
+    ActionEntry::creating(static function (ActionEntry $entry): void {
+        if ($entry->name === 'simulate-unique-race') {
+            $entry->name = 'Example';
+        }
+    });
+
+    expect(fn () => $create->handle([...$input, 'name' => 'simulate-unique-race']))->toThrow(function (RuntimeException $error): void {
+        expect($error->getPrevious())->toBeInstanceOf(PDOException::class)
+            ->and($error->getMessage())->toContain('Create operation failed.')->not->toContain('my-password');
+    });
+
+    expect(ActionEntry::count())->toBe(1);
+
+    require app_path('Livewire/Entry/EditPage.php');
+
+    Livewire::test(EditPage::class, ['record' => $record])
+        ->set('form', [...$input, 'secret' => '', 'secret_confirmation' => ''])
+        ->call('validateForm')->assertHasNoErrors();
+
     $key = $record->getKey();
     $hash = $record->secret;
+
+    expect(fn () => $update->handle($key, [...$input, 'phone' => '+123']))->toThrow(ValidationException::class);
+
+    expect($record->fresh()->phone)->toBe('+628123456789');
 
     expect(Hash::check('my-password', $hash))->toBeTrue()
         ->and($record->toArray())->not->toHaveKey('secret')

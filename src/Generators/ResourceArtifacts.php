@@ -62,6 +62,12 @@ final readonly class ResourceArtifacts
             $form .= $this->fields->render($field, Str::slug(str_replace('\\', '-', $owner)));
         }
 
+        $create = $resource->operations->includes(Operation::Create);
+        $update = $resource->operations->includes(Operation::Update);
+        if ($create || $update) {
+            $this->file($manifest, 'app/Validation/' . $path . 'Validation.php', (new ValidationRenderer)->render($resource, $this->stubs));
+        }
+
         $this->file(
             $manifest,
             'app/Livewire/' . $path . '/ResourceTable.php',
@@ -79,15 +85,53 @@ final readonly class ResourceArtifacts
             $guard = $resource->policy->enforce ? '\\Illuminate\\Support\\Facades\\Gate::authorize(' . var_export($ability, true) . ', ' . ($record ? '$record' : $model . '::class') . ');' : '';
             $members = "public array \$form = [];\n\n    public function mount(" . $mount . "): void\n    {\n        " . $guard . "\n    }";
 
+            $dialog = $page === 'index' && $resource->layout === Layout::Dialogs;
+            if (in_array($page, ['create', 'edit'], true) || ($dialog && ($create || $update))) {
+                $validation = '\\' . ValidationRenderer::className($resource);
+
+                $rules = [];
+                if ($page === 'edit' || ($dialog && $update)) {
+                    $members = "#[\\Livewire\\Attributes\\Locked]\n    public int|string|null \$recordKey = null;\n\n    " . $members;
+
+                    if ($page === 'edit') {
+                        $members = substr($members, 0, -1) . "    \$this->recordKey = \$record->getKey();\n    }";
+                    }
+
+                    $rules[] = 'if ($this->recordKey !== null) {';
+                    $rules[] = '    return ' . $validation . '::updateRules(' . $model . "::query()->findOrFail(\$this->recordKey), \$this->form, 'form.');";
+                    $rules[] = '}';
+                }
+
+                $rules[] = $page === 'create' || ($dialog && $create)
+                    ? 'return ' . $validation . '::createRules(new ' . $model . ", \$this->form, 'form.');"
+                    : 'return [];';
+
+                $members .= "\n\n    protected function rules(): array\n    {\n        " . implode("\n        ", $rules) . "\n    }";
+                foreach (['messages' => 'messages', 'validationAttributes' => 'attributes'] as $method => $sourceMethod) {
+                    $members .= "\n\n    protected function " . $method . "(): array\n    {\n        return " . $validation . '::' . $sourceMethod . "('form.');\n    }";
+                }
+
+                $confirmations = [];
+                foreach ($resource->fieldPlans as $plan) {
+                    if ($plan->confirmation !== null) {
+                        $confirmations[] = var_export($plan->confirmation->column, true) . ' => ' . var_export($plan->field->column, true);
+                    }
+                }
+
+                $target = $confirmations === [] ? '$field' : '([' . implode(', ', $confirmations) . '][$field] ?? $field)';
+                $members .= "\n\n    public function updatedForm(mixed \$value, ?string \$field = null): void\n    {\n        if (\$field === null) {\n            \$this->validateForm();\n            return;\n        }\n        \$this->validateOnly('form.' . " . $target . ");\n    }";
+                $members .= "\n\n    public function validateForm(): void\n    {\n        if (\$this->rules() !== []) {\n            \$this->validate();\n        }\n    }";
+            }
+
             $this->file(
                 $manifest,
                 'app/Livewire/' . $path . '/' . $class . '.php',
                 $this->stubs->render('livewire', ['namespace' => $id->livewireNamespace, 'class' => $class, 'members' => $members, 'view' => var_export($id->viewName . '.' . $page, true)])
             );
 
-            $content = '<h1>' . e(Str::headline(str_replace('\\', ' ', $owner)) . ' â€” ' . ucfirst($page)) . '</h1>';
+            $content = '<h1>' . e(Str::headline(str_replace('\\', ' ', $owner)) . ' - ' . ucfirst($page)) . '</h1>';
             if (in_array($page, ['create', 'edit'], true)) {
-                $content .= "\n" . $form;
+                $content .= "\n" . str_replace('wire:model="', 'wire:model.blur="', $form);
             }
 
             $this->file(
@@ -173,24 +217,18 @@ final readonly class ResourceArtifacts
         }
 
         $index = var_export($id->routes->namePrefix . 'index', true);
-        $this->file(
-            $manifest,
-            $id->testPath . '/ResourceTest.php',
-            $this->stubs->render('pest', [
-                'description' => var_export('registers ' . $owner . ' routes', true),
-                'body'        => 'expect(\\Illuminate\\Support\\Facades\\Route::has(' . $index . '))->toBeTrue();',
-            ])
-        );
-
+        $testPaths = [$id->testPath];
         if ($browser) {
-            $this->file(
-                $manifest,
-                'tests/Browser/Crud/' . $path . '/ResourceTest.php',
-                $this->stubs->render('pest', [
-                    'description' => var_export('opens ' . $owner, true),
-                    'body'        => 'visit(route(' . $index . '))->assertNoJavaScriptErrors();',
-                ])
-            );
+            $testPaths[] = 'tests/Browser/' . Str::after($id->testPath, 'tests/Feature/');
+        }
+        foreach ($testPaths as $testPath) {
+            $feature = $testPath === $id->testPath;
+            $namespace = 'Tests\\' . str_replace('/', '\\', Str::after(dirname($testPath), 'tests/'));
+            $this->file($manifest, $testPath, $this->stubs->render('pest', [
+                'namespace'   => $namespace,
+                'description' => var_export($feature ? 'registers ' . $owner . ' routes' : 'opens ' . $owner, true),
+                'body'        => $feature ? 'expect(\\Illuminate\\Support\\Facades\\Route::has(' . $index . '))->toBeTrue();' : 'visit(route(' . $index . '))->assertNoJavaScriptErrors();',
+            ]));
         }
 
         $group = '\Illuminate\Support\Facades\Route::group([' . "'sirius_builder' => " . $literal . ", 'middleware' => " . var_export($id->routes->middleware, true) . "], static function (): void {\n" . implode("\n", $routes) . "\n});";

@@ -19,5 +19,7 @@ final class ActionEntry extends Model
 
     protected $primaryKey = 'entry_key';
 
+    protected $fillable = ['name', 'phone', 'amount', 'settings', 'secret', 'notes'];
+
     protected $casts = ['amount' => 'decimal:2', 'settings' => 'array', 'secret' => 'hashed'];
 }

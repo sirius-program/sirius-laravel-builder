@@ -57,3 +57,8 @@
 - Without `BUILDER_TEST_DRIVER`, ordinary `composer test` remains SQLite-only. An explicit process/CI selector (`sqlite`, `mysql`, `mariadb`, `pgsql`) authorizes the full test gate on that disposable test connection and adds its schema acceptance tests.
 - Feature tests must actually use the selected connection; changing only CI environment values is insufficient. SQLite-specific behavior tests may use a separate explicitly named SQLite connection.
 - Each feature test uses a unique table prefix on external engines; cleanup is confined to that prefix. Continue using only owner-configured `BUILDER_TEST_*` credentials, never application credentials, and never edit environment files.
+
+
+## Tester project verification
+
+The owner runs all tests and manual verification in `sirius-laravel-builder-tester`. Do not run its test suite, browser checks, or manual smoke tests. Run package and documentation checks in their respective projects.
