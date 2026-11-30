@@ -1,0 +1,16 @@
+    public static function floating(mixed $value, ?string $cast): mixed
+    {
+        if (preg_match('/^decimal:(\d+)$/D', $cast ?? '', $scale)) {
+            if ((!is_string($value) && !is_int($value)) || !preg_match('/^-?\d+(?:\.(\d+))?$/D', (string) $value, $parts) || strlen($parts[1] ?? '') > (int) $scale[1]) {
+                throw new \InvalidArgumentException('Enter an exact decimal string within the model cast scale.');
+            }
+
+            return (string) $value;
+        }
+
+        if ((!is_string($value) && !is_int($value) && !is_float($value)) || !is_numeric($value) || !is_finite((float) $value)) {
+            throw new \InvalidArgumentException('Use a finite numeric value.');
+        }
+
+        return $value;
+    }

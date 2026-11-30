@@ -19,7 +19,7 @@ final readonly class FieldPlanner
     public function __construct(private FieldInference $inference = new FieldInference) {}
 
     /** @param list<array{value: string, label: string}> $options */
-    public function plan(TableDefinition $table, ColumnDefinition $column, FieldType $type, ?string $label = null, ?string $endpoint = null, ?EnumDefinition $enum = null, array $options = [], ?string $cast = null, ?string $confirmationLabel = null): FieldPlan
+    public function plan(TableDefinition $table, ColumnDefinition $column, FieldType $type, ?string $label = null, ?string $endpoint = null, ?EnumDefinition $enum = null, array $options = [], ?string $cast = null, ?string $confirmationLabel = null, ?string $control = null): FieldPlan
     {
         if ($confirmationLabel !== null && ($type !== FieldType::Password || trim($confirmationLabel) === '')) {
             throw new InvalidArgumentException('A nonempty confirmation label can only be configured for password fields.');
@@ -168,7 +168,7 @@ final readonly class FieldPlanner
         }
 
         $validation = $suggestion->writable ? new ValidationDefinition(array_values(array_unique($shared)), $presence, $update, $constraints) : new ValidationDefinition(['prohibited'], [], []);
-        $field = new FieldDefinition($column->name, $label ?? $suggestion->label, $type, $validation->rules(false), $suggestion->writable, $endpoint, $enum);
+        $field = new FieldDefinition($column->name, $label ?? $suggestion->label, $type, $validation->rules(false), $suggestion->writable, $endpoint, $enum, $control);
         $confirmation = $type === FieldType::Password ? new FieldDefinition($column->name . '_confirmation', $confirmationLabel ?? 'Confirm ' . $field->label, FieldType::Password, writable: false) : null;
 
         return new FieldPlan($column, $field, $validation, $confirmation, $options, $cast, $warnings, $table->driver);

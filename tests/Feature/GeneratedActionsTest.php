@@ -76,11 +76,27 @@ it('executes generated actions with scoped keys, policy decisions and validated 
     $resource = new ResourceDefinition($definition, $identity, new OperationSelection(true), fields: array_column($plans, 'field'), fieldPlans: $plans);
     $generator = new ResourceArtifacts;
     $manifest = $generator->plan($resource, 'entry_key', true, false);
+
+    file_put_contents(base_path('composer.lock'), json_encode([
+        'packages'     => [],
+        'packages-dev' => [['name' => 'sirius/ui'], ['name' => 'ezyang/htmlpurifier']],
+    ], JSON_THROW_ON_ERROR));
+
+    try {
+        $blocked = $generator->plan($resource, 'entry_key', true, false);
+        expect(implode(' ', $blocked->blockers))->toContain('composer require sirius/ui', 'composer require ezyang/htmlpurifier');
+        expect(fn () => (new ArtifactWriter)->apply($blocked))->toThrow(RuntimeException::class);
+    } finally {
+        unlink(base_path('composer.lock'));
+    }
+
     (new ArtifactWriter)->apply($manifest);
 
     require app_path('Validation/EntryValidation.php');
 
     foreach ($manifest->files as $path => $file) {
+        expect($file['after'])->not->toContain('Sirius\LaravelBuilder', 'sirius-builder::');
+
         if (str_starts_with($path, 'app/Actions/')) {
             expect($file['after'])->not->toContain('ColumnDefinition', 'FieldPlan', 'ActionInput::');
             expect(ArchitectureRules::violations($file['after'], 'Actions'))->toBe([]);
@@ -134,6 +150,16 @@ it('executes generated actions with scoped keys, policy decisions and validated 
     $component->set('form.secret_confirmation', 'test')->assertHasNoErrors(['form.secret']);
     $record = $create->handle([...$input, 'admin' => true]);
 
+    $veto = static fn (ActionEntry $entry): ?bool => $entry->name === 'Vetoed' ? false : null;
+    ActionEntry::creating($veto);
+    ActionEntry::updating($veto);
+    $vetoed = [...$input, 'name' => 'Vetoed'];
+
+    expect(fn () => $create->handle($vetoed))->toThrow(RuntimeException::class, __('sirius-crud.failed'))
+        ->and(ActionEntry::count())->toBe(1)
+        ->and(fn () => $update->handle($record->getKey(), $vetoed))->toThrow(RuntimeException::class, __('sirius-crud.failed'))
+        ->and($record->fresh()->name)->toBe('Example');
+
     ActionEntry::creating(static function (ActionEntry $entry): void {
         if ($entry->name === 'simulate-unique-race') {
             $entry->name = 'Example';
@@ -142,14 +168,14 @@ it('executes generated actions with scoped keys, policy decisions and validated 
 
     expect(fn () => $create->handle([...$input, 'name' => 'simulate-unique-race']))->toThrow(function (RuntimeException $error): void {
         expect($error->getPrevious())->toBeInstanceOf(PDOException::class)
-            ->and($error->getMessage())->toContain('Create operation failed.')->not->toContain('my-password');
+            ->and($error->getMessage())->toBe(__('sirius-crud.failed_operate', ['operation' => 'create', 'subject' => 'entry']));
     });
 
     expect(ActionEntry::count())->toBe(1);
 
     require app_path('Livewire/Entry/EditPage.php');
 
-    Livewire::test(EditPage::class, ['record' => $record])
+    Livewire::test(EditPage::class, ['entry' => $record])
         ->set('form', [...$input, 'secret' => '', 'secret_confirmation' => ''])
         ->call('validateForm')->assertHasNoErrors();
 

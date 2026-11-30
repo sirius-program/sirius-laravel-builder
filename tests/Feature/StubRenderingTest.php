@@ -46,10 +46,21 @@ it('renders each supported Sirius control from schema metadata', function (Field
     }
 })->with([
     [FieldType::Text, 'string', 'input'], [FieldType::Email, 'string', 'input'], [FieldType::Url, 'string', 'input'], [FieldType::Password, 'string', 'input'],
-    [FieldType::Number, 'integer', 'input'], [FieldType::Boolean, 'boolean', 'switch'], [FieldType::Select, 'enum', 'select'],
+    [FieldType::Number, 'integer', 'input'], [FieldType::Boolean, 'boolean', 'checkbox'], [FieldType::Select, 'enum', 'select'],
     [FieldType::Phone, 'string', 'phone'], [FieldType::Currency, 'decimal', 'currency'], [FieldType::Textarea, 'text', 'textarea'],
     [FieldType::Richtext, 'text', 'richtext'], [FieldType::Date, 'date', 'datetime-picker'], [FieldType::Time, 'time', 'datetime-picker'], [FieldType::Datetime, 'datetime', 'datetime-picker'],
 ]);
+
+it('keeps the chosen boolean presentation when editing validation', function (string $control): void {
+    $column = new ColumnDefinition('enabled', 'boolean', 'boolean', false, null, null, null, null, false, false, false, null, null);
+    $table = new TableDefinition('test', 'sqlite', 'items', 'id', [$column], [], [], []);
+    $plan = (new FieldPlanner)->plan($table, $column, FieldType::Boolean, control: $control);
+    $html = (new FieldRenderer)->render($plan->withValidation($plan->validation), 'item');
+    expect($html)->toContain('<x-sirius::' . $control, 'wire:model="form.enabled"');
+    if ($control === 'radio') {
+        expect($html)->toContain('Yes', 'No', 'item-enabled-0', 'item-enabled-1');
+    }
+})->with(['checkbox', 'switch', 'radio']);
 
 it('compiles user labels as literal text in the installed Sirius component', function (): void {
     file_put_contents(base_path('composer.json'), json_encode(['autoload' => ['psr-4' => ['App\\' => 'app/']]], JSON_THROW_ON_ERROR));
@@ -58,6 +69,9 @@ it('compiles user labels as literal text in the installed Sirius component', fun
     $plan = (new FieldPlanner)->plan(new TableDefinition('testing', 'sqlite', 'examples', 'id', [$column], [], [], []), $column, FieldType::Text, '{{ 7 * 6 }} " <strong>');
     $html = Blade::render((new FieldRenderer)->render($plan, 'sample'));
     expect($html)->toContain('{{ 7 * 6 }}', '&lt;strong&gt;', 'wire:model="form.sample"');
+    $collision = (new FieldPlanner)->plan(new TableDefinition('testing', 'sqlite', 'examples', 'id', [$column], [], [], []), $column, FieldType::Text, 'validation');
+    expect(__('validation'))->toBeArray();
+    expect(Blade::render((new FieldRenderer)->render($collision, 'sample')))->toContain('validation');
 });
 
 it('renders parseable PHP and rejects malformed customized PHP', function (): void {
@@ -80,5 +94,21 @@ it('preserves enum option IDs and the configured Sirius namespace', function ():
     $table = new TableDefinition('test', 'mysql', 'items', 'id', [$column], [], [], []);
     $enum = new EnumDefinition(Status::class, 'Status', 'string');
     $plan = (new FieldPlanner)->plan($table, $column, FieldType::Select, enum: $enum, options: [['value' => '01', 'label' => 'First'], ['value' => '02', 'label' => 'Second']]);
-    expect((new FieldRenderer)->render($plan, 'items'))->toContain('<x-custom-ui::select', "'value' => '01'", "'label' => 'Second'")->not->toContain('search-url');
+    $radio = (new FieldPlanner)->plan($table, $column, FieldType::Select, enum: $enum, options: $plan->options, control: 'radio');
+    expect((new FieldRenderer)->render($radio, 'items'))->toContain('<x-custom-ui::radio', "'01'", "'Second'")->not->toContain('search-url');
+    expect((new FieldRenderer)->render($plan, 'items'))->toContain('<x-custom-ui::select', "'value' => '01'", "__('Second')")->not->toContain('search-url', 'DisplayLabel');
+});
+
+it('publishes a complete shared display trait independently of other stubs', function (): void {
+    $this->artisan('vendor:publish', ['--tag' => 'sirius-builder-stubs'])->assertSuccessful();
+    $directory = base_path('stubs/sirius-builder');
+    file_put_contents($directory . '/field.stub', 'custom field');
+    file_put_contents($directory . '/displays-fields.stub', 'old display');
+    $this->artisan('vendor:publish', ['--tag' => 'sirius-builder-display-stub', '--force' => true])->assertSuccessful();
+    $trait = file_get_contents($directory . '/displays-fields.stub');
+
+    expect($trait)->toContain('namespace App\Traits;', 'trait DisplaysFields', 'BigDecimal', 'HTMLPurifier')
+        ->not->toContain('%{', 'ResourceTable::');
+    expect(str_replace("\r\n", "\n", $trait))->toBe((new StubRenderer)->render('displays-fields', []));
+    expect(file_get_contents($directory . '/field.stub'))->toBe('custom field');
 });

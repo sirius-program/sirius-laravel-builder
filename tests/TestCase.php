@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace Tests;
 
+use BladeUI\Heroicons\BladeHeroiconsServiceProvider;
+use BladeUI\Icons\BladeIconsServiceProvider;
 use Illuminate\Filesystem\Filesystem;
 use Illuminate\Foundation\Application;
 use Illuminate\Foundation\PackageManifest;
@@ -32,6 +34,7 @@ abstract class TestCase extends Orchestra
         $app = parent::resolveApplication();
         $app->setBasePath($this->sandbox);
         $app->useAppPath($this->sandbox . '/app');
+        $app->useLangPath($this->sandbox . '/lang');
         $app->useBootstrapPath($this->sandbox . '/bootstrap');
         $app->useStoragePath($this->sandbox . '/storage');
 
@@ -85,7 +88,7 @@ abstract class TestCase extends Orchestra
         $files->put($this->sandbox . '/vendor/composer/installed.json', json_encode(['packages' => [$metadata]], JSON_THROW_ON_ERROR));
         $manifest = new PackageManifest($files, $this->sandbox, $this->sandbox . '/bootstrap/cache/packages.php');
 
-        return [LivewireServiceProvider::class, SiriusUiServiceProvider::class, ...$manifest->providers()];
+        return [BladeIconsServiceProvider::class, BladeHeroiconsServiceProvider::class, LivewireServiceProvider::class, SiriusUiServiceProvider::class, ...$manifest->providers()];
     }
 
     protected function defineEnvironment($app): void

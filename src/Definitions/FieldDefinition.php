@@ -17,7 +17,12 @@ final readonly class FieldDefinition
         public bool $writable = true,
         public ?string $endpoint = null,
         public ?EnumDefinition $enum = null,
+        public ?string $control = null,
     ) {
+        if ($control !== null && !in_array($control, self::controlChoices($type, $enum), true)) {
+            throw new InvalidArgumentException('Unsupported control for this field.');
+        }
+
         if ($column === '' || $label === '') {
             throw new InvalidArgumentException('Field column and label must not be empty.');
         }
@@ -27,5 +32,15 @@ final readonly class FieldDefinition
         if ($endpoint === '' || ($endpoint !== null && $enum instanceof EnumDefinition)) {
             throw new InvalidArgumentException('Use null for an absent endpoint; choose either endpoint or enum.');
         }
+    }
+
+    /** @return list<string> */
+    public static function controlChoices(FieldType $type, ?EnumDefinition $enum): array
+    {
+        if ($type === FieldType::Boolean) {
+            return ['checkbox', 'switch', 'radio'];
+        }
+
+        return $enum instanceof EnumDefinition ? ['select', 'radio'] : [];
     }
 }

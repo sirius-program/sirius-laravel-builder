@@ -19,7 +19,7 @@ final readonly class FieldPlan
 
     public function withValidation(ValidationDefinition $validation): self
     {
-        $field = new FieldDefinition($this->field->column, $this->field->label, $this->field->type, $validation->rules(false), $this->field->writable, $this->field->endpoint, $this->field->enum);
+        $field = new FieldDefinition($this->field->column, $this->field->label, $this->field->type, $validation->rules(false), $this->field->writable, $this->field->endpoint, $this->field->enum, $this->field->control);
 
         return new self($this->column, $field, $validation, $this->confirmation, $this->options, $this->cast, $this->warnings, $this->driver);
     }

@@ -5,12 +5,15 @@ declare(strict_types=1);
 namespace Sirius\LaravelBuilder\Generators;
 
 use Diglactic\Breadcrumbs\Manager;
+use Illuminate\Support\Facades\File;
 use Illuminate\Support\Facades\Route;
 use Illuminate\Support\Str;
 use RuntimeException;
+use Sirius\LaravelBuilder\Definitions\FieldType;
 use Sirius\LaravelBuilder\Definitions\Layout;
 use Sirius\LaravelBuilder\Definitions\Operation;
 use Sirius\LaravelBuilder\Definitions\ResourceDefinition;
+use Sirius\LaravelBuilder\Support\ResourceNamer;
 
 final readonly class ResourceArtifacts
 {
@@ -19,8 +22,24 @@ final readonly class ResourceArtifacts
     public function plan(ResourceDefinition $resource, string $routeKey, bool $scaffold, bool $browser): ArtifactManifest
     {
         $manifest = new ArtifactManifest(base_path());
+        $this->checkDependencies($manifest, $resource);
+
+        $root = rtrim(str_replace('\\', '/', base_path()), '/') . '/';
+        $languagePath = str_replace('\\', '/', lang_path('en/sirius-crud.php'));
+        if (!str_starts_with($languagePath, $root)) {
+            throw new RuntimeException(__('Configure the Laravel language directory inside the application before generating.'));
+        }
+
+        $languageFile = substr($languagePath, strlen($root));
+        if ($manifest->read($languageFile) === null) {
+            $manifest->add($languageFile, File::get(dirname(__DIR__, 2) . '/lang/en/crud.php'), null);
+        }
+
         $id = $resource->identity;
         $owner = $id->name;
+        $parameter = ResourceNamer::parameterName($id->name);
+        $subject = '$' . $parameter;
+
         $path = str_replace('\\', '/', $owner);
         $model = '\\' . $resource->model->className;
         $pages = ['index' => ''];
@@ -34,7 +53,7 @@ final readonly class ResourceArtifacts
                 $pages['create'] = '/create';
             }
 
-            $pages['show'] = '/{record:' . $routeKey . '}';
+            $pages['show'] = '/{' . $parameter . ':' . $routeKey . '}';
             if ($resource->operations->includes(Operation::Update)) {
                 $pages['edit'] = $pages['show'] . '/edit';
             }
@@ -59,7 +78,7 @@ final readonly class ResourceArtifacts
 
         $form = '';
         foreach ($resource->fieldPlans as $field) {
-            $form .= $this->fields->render($field, Str::slug(str_replace('\\', '-', $owner)));
+            $form .= $this->fields->render($field, Str::slug(str_replace('\\', '-', $owner)), indentation: '        ');
         }
 
         $create = $resource->operations->includes(Operation::Create);
@@ -68,11 +87,21 @@ final readonly class ResourceArtifacts
             $this->file($manifest, 'app/Validation/' . $path . 'Validation.php', (new ValidationRenderer)->render($resource, $this->stubs));
         }
 
-        $this->file(
-            $manifest,
-            'app/Livewire/' . $path . '/ResourceTable.php',
-            "<?php\n\ndeclare(strict_types=1);\n\nnamespace " . $id->livewireNamespace . ";\n\nfinal class ResourceTable extends \\Sirius\\Ui\\Livewire\\Table\n{\n    protected function query(): \\Illuminate\\Support\\Collection { return collect(); }\n    protected function columns(): array { return []; }\n}\n"
-        );
+        $read = new ReadRenderer($resource);
+        $traitPath = 'app/Traits/DisplaysFields.php';
+
+        if ($manifest->read($traitPath) === null) {
+            $manifest->add($traitPath, $this->stubs->render('displays-fields', []), null);
+        } else {
+            $manifest->warnings[] = __('Using the existing :trait. If a formatter you need is missing, publish the latest stub with :command.', [
+                'trait'   => $traitPath,
+                'command' => 'php artisan vendor:publish --tag=sirius-builder-display-stub --force',
+                'stub'    => config('sirius-builder.paths.stubs') . '/displays-fields.stub',
+            ]);
+        }
+
+        $this->file($manifest, 'app/Livewire/' . $path . '/ResourceTable.php', $read->table($this->stubs));
+        $this->file($manifest, $id->viewPath . '/row-actions.blade.php', $read->rowActions());
 
         foreach ($pages as $page => $suffix) {
             $class = ucfirst($page) . 'Page';
@@ -80,10 +109,16 @@ final readonly class ResourceArtifacts
             $name = $id->routes->namePrefix . $page;
             $url = $id->routes->urlPrefix . $suffix;
             $record = in_array($page, ['show', 'edit'], true);
-            $mount = $record ? $model . ' $record' : '';
+            $mount = $record ? $model . ' ' . $subject : '';
             $ability = ['index' => 'viewAny', 'create' => 'create', 'show' => 'view', 'edit' => 'update'][$page];
-            $guard = $resource->policy->enforce ? '\\Illuminate\\Support\\Facades\\Gate::authorize(' . var_export($ability, true) . ', ' . ($record ? '$record' : $model . '::class') . ');' : '';
-            $members = "public array \$form = [];\n\n    public function mount(" . $mount . "): void\n    {\n        " . $guard . "\n    }";
+            $guard = $resource->policy->enforce ? '\\Illuminate\\Support\\Facades\\Gate::authorize(' . var_export($ability, true) . ', ' . ($record ? $subject : $model . '::class') . ');' : '';
+
+            $mountBody = $guard;
+            if ($page === 'show') {
+                $mountBody .= "\n        \$this->detailKey = {$subject}->getKey();";
+            }
+
+            $members = "public array \$form = [];\n\n    public function mount(" . $mount . "): void\n    {\n        " . $mountBody . "\n    }";
 
             $dialog = $page === 'index' && $resource->layout === Layout::Dialogs;
             if (in_array($page, ['create', 'edit'], true) || ($dialog && ($create || $update))) {
@@ -91,14 +126,14 @@ final readonly class ResourceArtifacts
 
                 $rules = [];
                 if ($page === 'edit' || ($dialog && $update)) {
-                    $members = "#[\\Livewire\\Attributes\\Locked]\n    public int|string|null \$recordKey = null;\n\n    " . $members;
+                    $members = "#[\\Livewire\\Attributes\\Locked]\n    public int|string|null \${$parameter}Key = null;\n\n    " . $members;
 
                     if ($page === 'edit') {
-                        $members = substr($members, 0, -1) . "    \$this->recordKey = \$record->getKey();\n    }";
+                        $members = substr($members, 0, -1) . "    \$this->{$parameter}Key = {$subject}->getKey();\n    }";
                     }
 
-                    $rules[] = 'if ($this->recordKey !== null) {';
-                    $rules[] = '    return ' . $validation . '::updateRules(' . $model . "::query()->findOrFail(\$this->recordKey), \$this->form, 'form.');";
+                    $rules[] = 'if ($this->' . $parameter . 'Key !== null) {';
+                    $rules[] = '    return ' . $validation . '::updateRules(' . $model . "::query()->findOrFail(\$this->{$parameter}Key), \$this->form, 'form.');";
                     $rules[] = '}';
                 }
 
@@ -123,16 +158,28 @@ final readonly class ResourceArtifacts
                 $members .= "\n\n    public function validateForm(): void\n    {\n        if (\$this->rules() !== []) {\n            \$this->validate();\n        }\n    }";
             }
 
+            if ($dialog || $page === 'show') {
+                $members = "use \\App\\Traits\\DisplaysFields;\n\n    " . $members . $read->detailMembers($dialog);
+            }
+
             $this->file(
                 $manifest,
                 'app/Livewire/' . $path . '/' . $class . '.php',
                 $this->stubs->render('livewire', ['namespace' => $id->livewireNamespace, 'class' => $class, 'members' => $members, 'view' => var_export($id->viewName . '.' . $page, true)])
             );
 
-            $content = '<h1>' . e(Str::headline(str_replace('\\', ' ', $owner)) . ' - ' . ucfirst($page)) . '</h1>';
+            $content = '        <h1>{{ ' . $read->message('pages.' . $page) . ' }}</h1>';
+
+            if ($page === 'show' || $page === 'index') {
+                $content .= "\n" . $read->content($page === 'index');
+            }
+
             if (in_array($page, ['create', 'edit'], true)) {
                 $content .= "\n" . str_replace('wire:model="', 'wire:model.blur="', $form);
             }
+
+            $card = 'x-' . config('sirius-ui.namespace.blade', 'sirius') . '::card';
+            $content = '<' . $card . ' id="' . Str::slug(str_replace('\\', '-', $owner)) . '-' . $page . '">' . "\n" . $content . "\n    </" . $card . '>';
 
             $this->file(
                 $manifest,
@@ -140,7 +187,7 @@ final readonly class ResourceArtifacts
                 $this->stubs->render('view', ['content' => $content])
             );
 
-            $routes[] = '    \Illuminate\Support\Facades\Route::get(' . var_export($url, true) . ', \\' . $fqcn . '::class)->name(' . var_export($name, true) . ');';
+            $routes[] = '    \Illuminate\Support\Facades\Route::get(' . var_export($url, true) . ', \\' . $fqcn . '::class)->name(' . var_export($name, true) . ')' . ($page === 'show' && $resource->model->softDeletes ? '->withTrashed()' : '') . ';';
             $manifest->routes[] = 'GET ' . $url . ' ' . $name;
             $pattern = preg_replace('/\{[^}]+\}/', '{}', $url);
             $sample = str_replace('{}', '42', $pattern);
@@ -170,8 +217,8 @@ final readonly class ResourceArtifacts
 
                 $parent = $id->routes->namePrefix . 'index';
                 $body = $page === 'index' ? '' : '$trail->parent(' . var_export($parent, true) . ");\n    ";
-                $body .= '$trail->push(' . var_export($page === 'index' ? $owner : ucfirst($page), true) . ', route(' . $quoted . ($record ? ", ['record' => \$record]" : '') . '));';
-                $crumbs[] = $this->stubs->render('breadcrumb', ['name' => $quoted, 'parameters' => $record ? ', ' . $model . ' $record' : '', 'body' => $body]);
+                $body .= '$trail->push(' . $read->message('pages.' . $page) . ', route(' . $quoted . ($record ? ", ['" . $parameter . "' => " . $subject . ']' : '') . '));';
+                $crumbs[] = $this->stubs->render('breadcrumb', ['name' => $quoted, 'parameters' => $record ? ', ' . $model . ' ' . $subject : '', 'body' => $body]);
                 $manifest->routes[] = 'Trail ' . $name . ' parent: ' . ($page === 'index' ? 'root' : $parent);
             }
         }
@@ -200,7 +247,7 @@ final readonly class ResourceArtifacts
 
                 $methods = [];
                 foreach ($abilities as $ability) {
-                    $parameters = '\Illuminate\Contracts\Auth\Authenticatable $user' . (in_array($ability, ['viewAny', 'create'], true) ? '' : ', ' . $model . ' $record');
+                    $parameters = '\Illuminate\Contracts\Auth\Authenticatable $actor' . (in_array($ability, ['viewAny', 'create'], true) ? '' : ', ' . $model . ' ' . $subject);
                     $methods[] = '    public function ' . $ability . '(' . $parameters . "): bool\n    {\n        return false;\n    }";
                 }
 
@@ -221,6 +268,7 @@ final readonly class ResourceArtifacts
         if ($browser) {
             $testPaths[] = 'tests/Browser/' . Str::after($id->testPath, 'tests/Feature/');
         }
+
         foreach ($testPaths as $testPath) {
             $feature = $testPath === $id->testPath;
             $namespace = 'Tests\\' . str_replace('/', '\\', Str::after(dirname($testPath), 'tests/'));
@@ -239,6 +287,36 @@ final readonly class ResourceArtifacts
         }
 
         return $manifest;
+    }
+
+    private function checkDependencies(ArtifactManifest $manifest, ResourceDefinition $resource): void
+    {
+        $required = ['sirius/ui'];
+
+        foreach ($resource->fieldPlans as $plan) {
+            if ($plan->field->type === FieldType::Richtext) {
+                $required[] = 'ezyang/htmlpurifier';
+                break;
+            }
+        }
+
+        if ($resource->breadcrumbTarget !== null) {
+            $required[] = 'diglactic/laravel-breadcrumbs';
+        }
+
+        $composerPath = base_path('composer.json');
+        $composer = is_file($composerPath) ? json_decode((string) file_get_contents($composerPath), true, flags: JSON_THROW_ON_ERROR) : [];
+        $production = array_keys($composer['require'] ?? []);
+        $lockPath = base_path('composer.lock');
+
+        if (is_file($lockPath)) {
+            $lock = json_decode((string) file_get_contents($lockPath), true, flags: JSON_THROW_ON_ERROR);
+            $production = array_column($lock['packages'], 'name');
+        }
+
+        foreach (array_diff($required, $production) as $package) {
+            $manifest->blockers[] = __('Install the production dependency before generating: composer require :package', ['package' => $package]);
+        }
     }
 
     private function file(ArtifactManifest $manifest, string $path, string $content): void

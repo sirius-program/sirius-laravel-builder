@@ -62,3 +62,15 @@
 ## Tester project verification
 
 The owner runs all tests and manual verification in `sirius-laravel-builder-tester`. Do not run its test suite, browser checks, or manual smoke tests. Run package and documentation checks in their respective projects.
+
+## Generated Sirius UI components
+
+- Prefer the installed Sirius UI component for every supported interaction and respect its configured Blade namespace. Use Input for single-line strings, Textarea for plain text, Richtext for formatted text, Currency for money, Phone for phone numbers, and Datetime Picker for date, time, datetime and timestamp.
+- Offer Checkbox (default), Switch and Yes/No Radio for booleans. Offer Select (default) or Radio for enums. Endpoint-backed choices use Select. Presentation must preserve canonical values, Livewire validation, field labels and error keys.
+- Use Sirius Card for panels, Dialog for modal forms and details, and the Sirius Livewire Table for lists. Row actions use accessible icon-only buttons or navigable links with a Sirius Tooltip. Use Sirius Button for commands and Sirius Link with Livewire navigation for internal page transitions.
+- Confirm Delete and Permanent Delete with a Sirius Alert. Use an Alert for operation failures and warnings requiring attention, field-level errors for invalid input, and a Sirius Toast only after successful persistence. Keep authorization and transactions in the generated actions.
+
+## Production runtime
+
+- Install Builder in the application's Composer require-dev. Generated PHP, Blade, routes and translations must work with Builder removed. Generate only the validation and conversion methods needed by the selected fields, and use application translations under the sirius-crud group.
+- Verify runtime dependency changes with the isolated `composer test:deployment` fixture. It generates using the wizard and boots a fresh process after a real Composer production installation.

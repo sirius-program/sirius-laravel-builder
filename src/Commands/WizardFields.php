@@ -6,6 +6,7 @@ namespace Sirius\LaravelBuilder\Commands;
 
 use Illuminate\Console\View\Components\Factory;
 use InvalidArgumentException;
+use Sirius\LaravelBuilder\Definitions\FieldDefinition;
 use Sirius\LaravelBuilder\Definitions\FieldPlan;
 use Sirius\LaravelBuilder\Definitions\FieldType;
 use Sirius\LaravelBuilder\Definitions\TableDefinition;
@@ -37,18 +38,18 @@ final readonly class WizardFields
             $old = $previous[$column->name] ?? null;
             $suggestion = (new FieldInference)->suggest($column);
             if ($suggestion->types === []) {
-                $this->messages->warn('Unsupported column: ' . $column->name);
+                $this->messages->warn(__('Unsupported column: :column', ['column' => $column->name]));
 
                 continue;
             }
 
             $guarded = !$model->isFillable($column->name);
-            $question = 'Include ' . $column->name . '?' . ($guarded ? ' (Not mass assignable)' : '');
+            $question = __($guarded ? 'Include :column? (Not mass assignable)' : 'Include :column?', ['column' => $column->name]);
             if (!confirm($question, $editing ? $old !== null : $suggestion->included)) {
                 continue;
             }
 
-            $label = text('Label for ' . $column->name, default: $old?->field->label ?? $suggestion->label, required: true);
+            $label = text(__('Label for :column', ['column' => $column->name]), default: $old?->field->label ?? $suggestion->label, required: true);
             $choices = array_column($suggestion->types, 'value');
 
             $enums = [];
@@ -62,21 +63,24 @@ final readonly class WizardFields
             do {
                 try {
                     $default = $old?->field->enum->className ?? $old?->field->type->value;
-                    $question = 'Field type for ' . $column->name;
+                    $question = __('Field type for :column', ['column' => $column->name]);
                     $choice = count($enums) > 5
                         ? search($question, static fn (?string $query): array => array_values(array_filter($choices, static fn (string $choice): bool => stripos($choice, $query ?? '') !== false)))
                         : select($question, $choices, default: $default);
                     $enum = $enums[$choice] ?? null;
                     $type = $enum ? FieldType::Select : FieldType::from($choice);
-                    $endpoint = $type === FieldType::Select && !$enum ? text('Options endpoint (optional)', default: $old?->field->endpoint ?? '') : null;
+                    $endpoint = $type === FieldType::Select && !$enum ? text(__('Options endpoint (optional)'), default: $old?->field->endpoint ?? '') : null;
                     $custom = $old?->confirmation?->label;
-                    $confirmation = $type === FieldType::Password ? text('Password confirmation label', default: $custom !== null && $custom !== 'Confirm ' . $old->field->label ? $custom : 'Confirm ' . $label, required: true) : null;
+                    $confirmation = $type === FieldType::Password ? text(__('Password confirmation label'), default: $custom !== null && $custom !== 'Confirm ' . $old->field->label ? $custom : 'Confirm ' . $label, required: true) : null;
                     $options = $enum ? (new EnumOptions)->map((new EnumCaseDiscovery)->discover($enum), $column) : [];
-                    $plan = (new FieldPlanner)->plan($table, $column, $type, $label, $endpoint, $enum, $options, $model->cast($column->name), $confirmation);
+                    $controls = FieldDefinition::controlChoices($type, $enum);
+                    $previousControl = $old?->field->control;
+                    $control = $controls === [] ? null : select(__('Input control for :column', ['column' => $column->name]), $controls, default: in_array($previousControl, $controls, true) ? $previousControl : $controls[0]);
+                    $plan = (new FieldPlanner)->plan($table, $column, $type, $label, $endpoint, $enum, $options, $model->cast($column->name), $confirmation, $control);
                     break;
                 } catch (InvalidArgumentException $exception) {
-                    $this->messages->warn($exception->getMessage());
-                    if (!confirm('Choose another mapping?', true)) {
+                    $this->messages->warn(__($exception->getMessage()));
+                    if (!confirm(__('Choose another mapping?'), true)) {
                         continue 2;
                     }
                 }
@@ -87,7 +91,7 @@ final readonly class WizardFields
                 try {
                     $rules = [];
                     foreach (['shared', 'create', 'update'] as $group) {
-                        $rules[] = text(ucfirst($group) . ' rules for ' . $column->name, default: implode('|', $baseline->{$group}));
+                        $rules[] = text(__(':Group rules for :column', ['group' => __($group), 'column' => $column->name]), default: implode('|', $baseline->{$group}));
                     }
                     $fields[$column->name] = $plan->withValidation((new RuleParser)->edit($plan->validation, ...$rules));
                     if ($guarded) {
@@ -96,7 +100,7 @@ final readonly class WizardFields
 
                     break;
                 } catch (InvalidArgumentException $exception) {
-                    $this->messages->warn($exception->getMessage());
+                    $this->messages->warn(__($exception->getMessage()));
                 }
             } while (true);
         }

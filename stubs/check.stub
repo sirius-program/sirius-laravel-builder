@@ -1,0 +1,10 @@
+    public static function check(\Closure $normalize): \Closure
+    {
+        return static function (string $attribute, mixed $value, \Closure $fail) use ($normalize): void {
+            try {
+                $normalize->__invoke($value);
+            } catch (\InvalidArgumentException) {
+                $fail->__invoke('validation.regex')->translate();
+            }
+        };
+    }

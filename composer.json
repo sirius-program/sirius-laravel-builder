@@ -98,6 +98,7 @@
         "prepare": [
             "@php vendor/bin/testbench package:discover --ansi"
         ],
+        "test:deployment": "@php tests/Deployment/run.php",
         "test:database": [
             "@php vendor/bin/pest --configuration=phpunit.database.xml --compact"
         ]

@@ -1,0 +1,12 @@
+    public static function temporal(mixed $value, string $format, string $timezone): string
+    {
+        if (!is_string($value)) {
+            throw new \InvalidArgumentException('Use a canonical date/time string.');
+        }
+        $date = \DateTimeImmutable::createFromFormat('!' . $format, $value, new \DateTimeZone($timezone));
+        if ($date === false || $date->format($format) !== $value) {
+            throw new \InvalidArgumentException('Use a valid local date/time in format ' . $format . '.');
+        }
+
+        return $format === 'H:i' ? $value . ':00' : $value;
+    }

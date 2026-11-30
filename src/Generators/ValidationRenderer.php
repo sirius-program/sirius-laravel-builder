@@ -9,6 +9,7 @@ use Sirius\LaravelBuilder\Definitions\FieldPlan;
 use Sirius\LaravelBuilder\Definitions\FieldType;
 use Sirius\LaravelBuilder\Definitions\Operation;
 use Sirius\LaravelBuilder\Definitions\ResourceDefinition;
+use Sirius\LaravelBuilder\Support\ResourceNamer;
 
 final class ValidationRenderer
 {
@@ -21,7 +22,10 @@ final class ValidationRenderer
 
     public function render(ResourceDefinition $resource, StubRenderer $stubs): string
     {
+        $subject = '$' . ResourceNamer::parameterName($resource->identity->name);
+
         $methods = [];
+        $conversions = [];
         $labels = [];
         foreach ([Operation::Create, Operation::Update] as $operation) {
             if (!$resource->operations->includes($operation)) {
@@ -57,17 +61,21 @@ final class ValidationRenderer
                 if ($field->writable && $field->type === FieldType::Phone) {
                     $expressions[] = 'new \Sirius\Ui\Rules\PhoneNumber()';
                 }
+
                 foreach ($plan->validation->constraints as $constraint) {
                     if ($constraint->kind === 'in') {
                         $expressions[] = 'Rule::in([' . implode(', ', array_map(static fn (string $option): string => var_export($option, true), $constraint->values)) . '])';
                     } else {
-                        $statement = 'Rule::' . $constraint->kind . '($record->getConnection()->getName() . ' . var_export('.' . $constraint->table, true) . ', ' . var_export($constraint->column, true) . ')';
-                        $expressions[] = $update && $constraint->kind === 'unique' ? $statement . '->ignore($record)' : $statement;
+                        $statement = 'Rule::' . $constraint->kind . '(' . $subject . '->getConnection()->getName() . ' . var_export('.' . $constraint->table, true) . ', ' . var_export($constraint->column, true) . ')';
+                        $expressions[] = $update && $constraint->kind === 'unique' ? $statement . '->ignore(' . $subject . ')' : $statement;
                     }
                 }
 
-                if ($field->writable && ($check = $this->canonical($plan)) !== null) {
-                    $expressions[] = '\Sirius\LaravelBuilder\Support\WriteValue::check(static fn ($value) => ' . $check . ')';
+                if ($field->writable && ($conversion = $this->normalizer($plan)) !== null) {
+                    $conversions['check'] = true;
+                    $conversions[$conversion['method']] = true;
+                    $check = self::callNormalizer($conversion, 'self', '$value');
+                    $expressions[] = 'self::check(static fn ($value) => ' . $check . ')';
                 }
 
                 $list = '[' . implode(', ', $expressions) . ']';
@@ -78,7 +86,8 @@ final class ValidationRenderer
                 $entries[] = '            $prefix . ' . $key . ' => ' . $list . ',';
 
             }
-            $methods[] = '    public static function ' . $operation->value . 'Rules(\\' . $resource->model->className . ' $record, array $input, string $prefix = ' . "''" . "): array\n    {\n        return [\n" . implode("\n", $entries) . "\n        ];\n    }";
+
+            $methods[] = '    public static function ' . $operation->value . 'Rules(\\' . $resource->model->className . ' ' . $subject . ', array $input, string $prefix = ' . "''" . "): array\n    {\n        return [\n" . implode("\n", $entries) . "\n        ];\n    }";
         }
 
         $methods[] = "    public static function messages(string \$prefix = ''): array\n    {\n        return []; // Will use Laravel translation strings.\n    }";
@@ -87,6 +96,22 @@ final class ValidationRenderer
             $lines[] = '            $prefix . ' . var_export($key, true) . ' => ' . var_export($value, true) . ',';
         }
         $methods[] = "    public static function attributes(string \$prefix = ''): array\n    {\n        return [\n" . implode("\n", $lines) . "\n        ];\n    }";
+
+        foreach ($resource->fieldPlans as $plan) {
+            if (!$plan->field->writable) {
+                continue;
+            }
+
+            if ($plan->field->type === FieldType::Password) {
+                $conversions['password'] = true;
+                $conversions['verify-password'] = true;
+            } elseif ($plan->field->type === FieldType::Richtext) {
+                $conversions['clean'] = true;
+            }
+        }
+        foreach (array_keys($conversions) as $conversion) {
+            $methods[] = rtrim($stubs->render($conversion, []));
+        }
 
         $qualified = self::className($resource);
 
@@ -118,7 +143,14 @@ final class ValidationRenderer
         return implode(' . ', $parts);
     }
 
-    public function canonical(FieldPlan $plan): ?string
+    /** @param array{method:string,args:list<string>} $conversion */
+    public static function callNormalizer(array $conversion, string $class, string $value): string
+    {
+        return $class . '::' . $conversion['method'] . '(' . implode(', ', [$value, ...$conversion['args']]) . ')';
+    }
+
+    /** @return array{method:string,args:list<string>}|null */
+    public function normalizer(FieldPlan $plan): ?array
     {
         $col = $plan->column;
         if ($plan->field->type === FieldType::Boolean) {
@@ -128,21 +160,21 @@ final class ValidationRenderer
         if (in_array($col->type, ['integer', 'decimal'], true)) {
             $args = [$col->type, $col->nativeType, $col->unsigned, $col->precision, $col->scale, $plan->driver];
 
-            return '\Sirius\LaravelBuilder\Inference\NumberNormalizer::number($value, ' . implode(', ', array_map(static fn (bool|int|string|null $v): string => var_export($v, true), $args)) . ')';
+            return ['method' => 'number', 'args' => array_map(static fn (bool|int|string|null $v): string => var_export($v, true), $args)];
         }
 
         if ($plan->usesJson()) {
-            return '\Sirius\LaravelBuilder\Inference\ValueNormalizer::json($value, ' . var_export($plan->cast, true) . ', ' . var_export($col->nullable, true) . ')';
+            return ['method' => 'json', 'args' => [var_export($plan->cast, true), var_export($col->nullable, true)]];
         }
 
         if ($col->type === 'float') {
-            return '\Sirius\LaravelBuilder\Inference\ValueNormalizer::floating($value, ' . var_export($plan->cast, true) . ')';
+            return ['method' => 'floating', 'args' => [var_export($plan->cast, true)]];
         }
 
         $format = match ($plan->field->type) {
             FieldType::Date => 'Y-m-d', FieldType::Datetime => 'Y-m-d H:i:s', FieldType::Time => 'H:i', default => null,
         };
 
-        return $format === null ? null : '\Sirius\LaravelBuilder\Inference\ValueNormalizer::temporal($value, ' . var_export($format, true) . ", config('app.timezone'))";
+        return $format === null ? null : ['method' => 'temporal', 'args' => [var_export($format, true), "config('app.timezone')"]];
     }
 }

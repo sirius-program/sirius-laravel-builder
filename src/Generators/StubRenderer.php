@@ -10,14 +10,24 @@ use RuntimeException;
 final class StubRenderer
 {
     private const array TOKENS = [
-        'validation' => ['namespace', 'class', 'methods'],
-        'policy'     => ['namespace', 'class', 'methods'],
-        'action'     => ['namespace', 'class', 'parameters', 'return_type', 'body'],
-        'livewire'   => ['namespace', 'class', 'members', 'view'],
-        'view'       => ['content'],
-        'pest'       => ['namespace', 'description', 'body'],
-        'breadcrumb' => ['name', 'parameters', 'body'],
-        'field'      => ['namespace', 'component', 'id', 'binding', 'label', 'attributes'],
+        'number'          => [],
+        'json'            => [],
+        'floating'        => [],
+        'temporal'        => [],
+        'check'           => [],
+        'password'        => [],
+        'verify-password' => [],
+        'clean'           => [],
+        'displays-fields' => [],
+        'table'           => ['namespace', 'model', 'fields', 'guard', 'query', 'members', 'actions_view'],
+        'validation'      => ['namespace', 'class', 'methods'],
+        'policy'          => ['namespace', 'class', 'methods'],
+        'action'          => ['namespace', 'class', 'parameters', 'return_type', 'body'],
+        'livewire'        => ['namespace', 'class', 'members', 'view'],
+        'view'            => ['content'],
+        'pest'            => ['namespace', 'description', 'body'],
+        'breadcrumb'      => ['name', 'parameters', 'body'],
+        'field'           => ['namespace', 'component', 'id', 'binding', 'label', 'attributes'],
     ];
 
     /** @return array<string,string> Package source => consumer destination. */
@@ -79,7 +89,7 @@ final class StubRenderer
         }
 
         $result = preg_replace_callback($pattern, static fn (array $match): string => $values[$match[1]], $stub);
-        if (in_array($name, ['validation', 'policy', 'action', 'livewire', 'pest', 'breadcrumb'], true)) {
+        if (in_array($name, ['table', 'displays-fields', 'validation', 'policy', 'action', 'livewire', 'pest', 'breadcrumb'], true)) {
             try {
                 $tokens = token_get_all(($name === 'breadcrumb' ? '<?php ' : '') . $result, TOKEN_PARSE);
                 if (($tokens[0][0] ?? null) !== T_OPEN_TAG) {

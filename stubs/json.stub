@@ -1,0 +1,42 @@
+    public static function json(mixed $value, ?string $cast, bool $nullable): mixed
+    {
+        if (!is_string($value)) {
+            throw new \InvalidArgumentException('JSON input must be a string; serialize cast values for editing first.');
+        }
+
+        try {
+            $decoded = json_decode($value, in_array($cast, ['array', 'json', 'collection'], true), 512, JSON_THROW_ON_ERROR);
+        } catch (\JsonException) {
+            throw new \InvalidArgumentException('Enter valid JSON.');
+        }
+
+        if ($cast === null || $cast === 'string') {
+            return $value;
+        }
+
+        if ($decoded === null && !$nullable) {
+            throw new \InvalidArgumentException('JSON null would become SQL null through this cast, but the column is not nullable.');
+        }
+
+        preg_match_all('/"(?:\\\\.|[^"\\\\])*"(*SKIP)(*F)|-?(?:0|[1-9][0-9]*)(?:\.[0-9]+)?(?:[eE][+-]?[0-9]+)?/', $value, $numbers);
+        foreach ($numbers[0] as $number) {
+            $numeric = json_decode($number);
+            if (is_float($numeric) && (!is_finite($numeric) || !strpbrk($number, '.eE'))) {
+                throw new \InvalidArgumentException('JSON cast would lose numeric precision; use quoted values or a custom adapter.');
+            }
+        }
+
+        if (!in_array($cast, ['array', 'json', 'object', 'collection'], true)) {
+            throw new \InvalidArgumentException('Supply an adapter for this JSON cast.');
+        }
+
+        if (in_array($cast, ['array', 'collection'], true) && !is_array($decoded)) {
+            throw new \InvalidArgumentException('This JSON cast requires an object or array.');
+        }
+
+        if ($cast === 'object' && !is_object($decoded)) {
+            throw new \InvalidArgumentException('This JSON cast requires an object.');
+        }
+
+        return $decoded;
+    }

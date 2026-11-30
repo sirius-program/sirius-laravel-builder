@@ -35,7 +35,7 @@ final class WriteValue
     public static function verifyPassword(Model $model, string $column, string $plain): void
     {
         if (!Hash::check($plain, $model->getAttributes()[$column] ?? null)) {
-            throw new RuntimeException('The password setter must store a compatible hash.');
+            throw new RuntimeException(__('The password setter must store a compatible hash.'));
         }
     }
 }

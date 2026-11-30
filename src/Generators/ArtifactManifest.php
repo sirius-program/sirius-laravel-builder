@@ -18,6 +18,9 @@ final class ArtifactManifest
     /** @var list<string> */
     public array $blockers = [];
 
+    /** @var list<string> */
+    public array $warnings = [];
+
     public function __construct(public readonly string $root) {}
 
     public function path(string $relative): string

@@ -2,6 +2,7 @@
 
 declare(strict_types=1);
 
+use App\Traits\DisplaysFields;
 use Diglactic\Breadcrumbs\Breadcrumbs;
 use Diglactic\Breadcrumbs\ServiceProvider;
 use Illuminate\Http\Request;
@@ -32,7 +33,9 @@ it('loads generated pages and trails and regenerates without duplicate registrat
     };
 
     $before = file_get_contents(base_path('routes/web.php'));
-    $run(['--dry-run' => true]);
+    $preview = $run(['--dry-run' => true])->getDisplay();
+
+    expect($preview)->toContain('Create app/Traits/DisplaysFields.php')->not->toContain('Using the existing app/Traits/DisplaysFields.php');
 
     expect(file_get_contents(base_path('routes/web.php')))->toBe($before)
         ->and(is_dir(app_path('Livewire/' . $name)))->toBeFalse();
@@ -47,6 +50,10 @@ it('loads generated pages and trails and regenerates without duplicate registrat
     require app_path('Validation/' . $name . 'Validation.php');
     expect(class_exists('App\\Validation\\' . $name . 'Validation', false))->toBeTrue()
         ->and(file_get_contents(app_path('Actions/' . $name . '/CreateAction.php')))->toContain('\\App\\Validation\\' . $name . 'Validation::createRules');
+
+    if (!trait_exists(DisplaysFields::class)) {
+        require app_path('Traits/DisplaysFields.php');
+    }
 
     foreach (glob(app_path('Livewire/' . $name . '/*.php')) as $file) {
         require_once $file;
@@ -76,9 +83,22 @@ it('loads generated pages and trails and regenerates without duplicate registrat
 
     $web = file_get_contents(base_path('routes/web.php'));
     $crumb = file_get_contents($target);
-    $run();
+    $languageFile = lang_path('en/sirius-crud.php');
+    $custom = "<?php return ['view' => 'Inspect'];";
 
-    expect(file_get_contents(base_path('routes/web.php')))->toBe($web)
+    file_put_contents($languageFile, $custom);
+
+    $traitPath = app_path('Traits/DisplaysFields.php');
+    $customTrait = file_get_contents($traitPath) . "\n// Application customization.\n";
+    file_put_contents($traitPath, $customTrait);
+    config()->set('sirius-builder.paths.stubs', 'custom/stubs');
+    $review = $run()->getDisplay();
+
+    expect($review)->toContain('Using the existing app/Traits/DisplaysFields.php', '--tag=sirius-builder-display-stub --force');
+    expect(file_get_contents($traitPath))->toBe($customTrait);
+
+    expect(file_get_contents($languageFile))->toBe($custom)
+        ->and(file_get_contents(base_path('routes/web.php')))->toBe($web)
         ->and(file_get_contents($target))->toBe($crumb)->toContain('// Keep this comment.');
 })->with(['pages', 'dialogs']);
 

@@ -38,12 +38,12 @@ final class CrudWizard
         $fieldQuestions = new WizardFields(new Factory($output));
         $models = app(ModelDiscovery::class)->discover(base_path(config('sirius-builder.paths.models')));
         if (!$models) {
-            throw new InvalidArgumentException('No Eloquent models found in the configured models directory.');
+            throw new InvalidArgumentException(__('No Eloquent models found in the configured models directory.'));
         }
 
         $testNamespace = config('sirius-builder.tests.namespace', 'Crud');
         if (!is_string($testNamespace)) {
-            throw new InvalidArgumentException('Configure sirius-builder.tests.namespace as a PHP namespace string.');
+            throw new InvalidArgumentException(__('Configure sirius-builder.tests.namespace as a PHP namespace string.'));
         }
         $namer = new ResourceNamer($testNamespace);
 
@@ -56,18 +56,18 @@ final class CrudWizard
             $selected = $byName[$requestedModel] ?? $byClass[ltrim($requestedModel, '\\')] ?? null;
 
             if ($selected === null) {
-                throw new InvalidArgumentException('Unknown model. Available models: ' . implode(', ', $names));
+                throw new InvalidArgumentException(__('Unknown model. Available models: :models', ['models' => implode(', ', $names)]));
             }
         }
 
         do {
-            $name = $selected->relativeName ?? search('Select a model', fn (?string $query): array => array_values(array_filter($names, fn (string $name): bool => stripos($name, $query ?? '') !== false)));
+            $name = $selected->relativeName ?? search(__('Select a model'), fn (?string $query): array => array_values(array_filter($names, fn (string $name): bool => stripos($name, $query ?? '') !== false)));
             $definition = $byName[$name];
             $model = new SelectedModel($definition);
 
             do {
                 $resource = text(
-                    'Resource name',
+                    __('Resource name'),
                     default: $definition->relativeName,
                     required: true,
                     validate: static function (string $name) use ($definition, $model, $namer): ?string {
@@ -76,16 +76,16 @@ final class CrudWizard
 
                             return null;
                         } catch (InvalidArgumentException $e) {
-                            return $e->getMessage();
+                            return __($e->getMessage());
                         }
                     });
 
                 $table = $model->inspect(
                     text(
-                        'Database table',
+                        __('Database table'),
                         default: $model->table(),
                         required: true,
-                        validate: static fn (string $value): ?string => $value === $model->table() ? null : 'Use the table resolved by the selected model.'
+                        validate: static fn (string $value): ?string => $value === $model->table() ? null : __('Use the table resolved by the selected model.')
                     )
                 );
 
@@ -116,7 +116,7 @@ final class CrudWizard
 
                     $manifest = (new ResourceArtifacts)->plan($review, $model->routeKey(), $scaffold, $browser);
                     (new WizardReview)->display($output, $review, $table, $manifest, $scaffold, $breadcrumb, $guardedColumns);
-                    $next = select('Next step', ['Edit a section', 'Restart', 'Generate', 'Cancel'], default: 'Cancel');
+                    $next = select(__('Next step'), ['Edit a section' => __('Edit a section'), 'Restart' => __('Restart'), 'Generate' => __('Generate'), 'Cancel' => __('Cancel')], default: 'Cancel');
 
                     if ($next === 'Cancel') {
                         return 0;
@@ -124,23 +124,23 @@ final class CrudWizard
 
                     if ($next === 'Generate') {
                         if ($dryRun) {
-                            $output->writeln('Dry run complete. No files written.');
+                            $output->writeln(__('Dry run complete. No files written.'));
 
                             return 0;
                         }
 
                         if ($policy->enforce && !$policy->className && !$scaffold) {
-                            throw new InvalidArgumentException('Generation blocked by missing policy.');
+                            throw new InvalidArgumentException(__('Generation blocked by missing policy.'));
                         }
 
                         if ($manifest->blockers) {
-                            throw new InvalidArgumentException('Resolve the conflicts in the review before generating.');
+                            throw new InvalidArgumentException(__('Resolve the conflicts in the review before generating.'));
                         }
 
                         $approved = [];
                         foreach ($manifest->overwrites() as $target) {
-                            if (!confirm('Overwrite ' . $target . '?', false)) {
-                                $output->writeln('Generation cancelled.');
+                            if (!confirm(__('Overwrite :path?', ['path' => $target]), false)) {
+                                $output->writeln(__('Generation cancelled.'));
 
                                 return 0;
                             }
@@ -149,9 +149,9 @@ final class CrudWizard
 
                         (new ArtifactWriter)->apply($manifest, $approved);
                         $count = count(array_filter($manifest->files, static fn (array $file): bool => $file['before'] !== $file['after']));
-                        $output->writeln('Generation complete: ' . $count . ' files changed.');
-                        $output->writeln('Run: php vendor/bin/pest ' . $identity->testPath);
-                        $output->writeln('Persistence actions require implementation.');
+                        $output->writeln(__('Generation complete: :count files changed.', ['count' => $count]));
+                        $output->writeln(__('Run: :command', ['command' => 'php vendor/bin/pest ' . $identity->testPath]));
+                        $output->writeln(__('Persistence actions require implementation.'));
 
                         return 0;
                     }
@@ -160,7 +160,7 @@ final class CrudWizard
                         break 2;
                     }
 
-                    $section = select('Section to edit', ['Resource', 'Fields', 'Operations and routes']);
+                    $section = select(__('Section to edit'), ['Resource' => __('Resource'), 'Fields' => __('Fields'), 'Operations and routes' => __('Operations and routes')]);
                     if ($section === 'Resource') {
                         break;
                     }
@@ -179,16 +179,16 @@ final class CrudWizard
     private function settings(ModelDefinition $definition, ResourceIdentity $identity, SelectedModel $model): array
     {
         $available = array_column(OperationSelection::available($definition->softDeletes), 'value');
-        $layout = Layout::from(select('Resource layout', array_column(Layout::cases(), 'value')));
-        $operations = multiselect('Write operations', $available, default: $available);
-        $url = text('Resource URL', default: '/' . trim(config('sirius-builder.routes.prefix') . $identity->routes->urlPrefix, '/'), required: true, validate: fn (string $s): ?string => preg_match('~^/(?:[\w-]+/)*[\w-]+$~D', $s) ? null : 'Use an absolute static path.');
-        $prefix = text('Route name prefix', default: config('sirius-builder.routes.name_prefix') . $identity->routes->namePrefix, required: true, validate: fn (string $s): ?string => preg_match('/^[\w-]+(?:\.[\w-]+)*\.?$/D', $s) ? null : 'Use dot-separated route names.');
+        $layout = Layout::from(select(__('Resource layout'), array_column(Layout::cases(), 'value')));
+        $operations = multiselect(__('Write operations'), $available, default: $available);
+        $url = text(__('Resource URL'), default: '/' . trim(config('sirius-builder.routes.prefix') . $identity->routes->urlPrefix, '/'), required: true, validate: fn (string $s): ?string => preg_match('~^/(?:[\w-]+/)*[\w-]+$~D', $s) ? null : __('Use an absolute static path.'));
+        $prefix = text(__('Route name prefix'), default: config('sirius-builder.routes.name_prefix') . $identity->routes->namePrefix, required: true, validate: fn (string $s): ?string => preg_match('/^[\w-]+(?:\.[\w-]+)*\.?$/D', $s) ? null : __('Use dot-separated route names.'));
         $middleware = config('sirius-builder.routes.middleware', ['auth']);
-        $middleware = confirm('Require authentication?', true) ? array_unique([...$middleware, 'auth']) : array_filter($middleware, fn (string $item): bool => $item !== 'auth' && !str_starts_with($item, 'auth:'));
-        $enforce = confirm('Enforce model policy?', true);
+        $middleware = confirm(__('Require authentication?'), true) ? array_unique([...$middleware, 'auth']) : array_filter($middleware, fn (string $item): bool => $item !== 'auth' && !str_starts_with($item, 'auth:'));
+        $enforce = confirm(__('Enforce model policy?'), true);
         $policy = $model->policy();
-        $scaffold = $enforce && !$policy && confirm('Plan a deny-by-default policy?', true);
-        $browser = confirm('Include browser tests?', false);
+        $scaffold = $enforce && !$policy && confirm(__('Plan a deny-by-default policy?'), true);
+        $browser = confirm(__('Include browser tests?'), false);
 
         return [
             new OperationSelection($definition->softDeletes, array_map(Operation::from(...), $operations)),
@@ -215,6 +215,6 @@ final class CrudWizard
 
         $targets = (new BreadcrumbTargets)->discover(base_path(), $files);
 
-        return count($targets) > 1 ? select('Breadcrumb target', $targets) : ($targets[0] ?? 'disabled');
+        return count($targets) > 1 ? select(__('Breadcrumb target'), $targets) : ($targets[0] ?? 'disabled');
     }
 }

@@ -17,19 +17,19 @@ final class MakeCrudCommand extends Command
     {
         $errors = $preflight->errors();
         foreach ($errors as $error) {
-            $this->components->error($error);
+            $this->components->error(__($error));
         }
         if ($errors !== []) {
             return self::FAILURE;
         }
 
-        $this->components->info('CRUD prerequisites are ready. No files or database records were changed.');
+        $this->components->info(__('CRUD prerequisites are ready. No files or database records were changed.'));
         if ($this->option('check')) {
             return self::SUCCESS;
         }
 
         if (!$this->input->isInteractive()) {
-            $this->components->error('An interactive terminal is required for the CRUD wizard.');
+            $this->components->error(__('An interactive terminal is required for the CRUD wizard.'));
 
             return self::FAILURE;
         }
@@ -37,12 +37,12 @@ final class MakeCrudCommand extends Command
         try {
             $model = $this->option('model');
             if ($this->input->hasParameterOption('--model', true) && trim((string) $model) === '') {
-                throw new \InvalidArgumentException('Provide a model name with --model, for example --model=User.');
+                throw new \InvalidArgumentException(__('Provide a model name with --model, for example --model=User.'));
             }
 
             return app(CrudWizard::class)->run($this->output, (bool) $this->option('dry-run'), $model);
         } catch (\InvalidArgumentException|\RuntimeException $exception) {
-            $this->components->error($exception->getMessage());
+            $this->components->error(__($exception->getMessage()));
         }
 
         return self::FAILURE;

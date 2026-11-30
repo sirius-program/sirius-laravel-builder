@@ -1,0 +1,82 @@
+<?php
+
+declare(strict_types=1);
+
+namespace App\Traits;
+
+use Illuminate\Database\Eloquent\Model;
+
+trait DisplaysFields
+{
+    private static function displayDetails(Model $row, array $fields): array
+    {
+        $details = [];
+        foreach ($fields as $name => $field) {
+            if (self::visibleField($row, $name)) {
+                $details[] = ['label' => self::label($field['label']), 'value' => self::displayValue($row->getAttribute($name), $field)];
+            }
+        }
+
+        return $details;
+    }
+
+    private static function visibleField(Model $row, string $name): bool
+    {
+        return !$row->hasCast($name, 'hashed') && !in_array($name, $row->getHidden(), true)
+            && ($row->getVisible() === [] || in_array($name, $row->getVisible(), true));
+    }
+
+    private static function label(string $label): string
+    {
+        $translated = __($label);
+
+        return is_string($translated) ? $translated : $label;
+    }
+
+    private static function displayValue(mixed $value, array $field): string
+    {
+        if ($value === null) {
+            return '-';
+        }
+
+        if ($value instanceof \UnitEnum) {
+            $value = $value instanceof \BackedEnum ? $value->value : $value->name;
+        }
+
+        if ($value instanceof \DateTimeInterface) {
+            return $value->format(match ($field['type']) {
+                'date'  => 'Y-m-d',
+                'time'  => 'H:i:s',
+                default => 'Y-m-d H:i:s',
+            });
+        }
+
+        if (is_array($value) || is_object($value)) {
+            return json_encode($value, JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
+        }
+
+        if ($field['type'] === 'boolean' || is_bool($value)) {
+            return self::label($value ? 'Yes' : 'No');
+        }
+
+        if (isset($field['scale']) && is_numeric($value)) {
+            return (string) \Brick\Math\BigDecimal::of((string) $value)->toScale($field['scale']);
+        }
+
+        if ($field['type'] === 'richtext') {
+            return html_entity_decode(strip_tags(self::cleanDisplayHtml((string) $value)), ENT_QUOTES | ENT_HTML5, 'UTF-8');
+        }
+
+        return isset($field['options'][(string) $value]) ? self::label($field['options'][(string) $value]) : (string) $value;
+    }
+
+    private static function cleanDisplayHtml(string $html): string
+    {
+        $config = \HTMLPurifier_Config::createDefault();
+        $config->set('HTML.Allowed', 'p,br,strong,b,em,i,u,s,blockquote,ul,ol,li,h2,h3,pre,code,a[href|title]');
+        $config->set('URI.AllowedSchemes', ['http' => true, 'https' => true, 'mailto' => true]);
+        $config->set('Cache.DefinitionImpl', null);
+
+        return (new \HTMLPurifier($config))->purify($html);
+    }
+}

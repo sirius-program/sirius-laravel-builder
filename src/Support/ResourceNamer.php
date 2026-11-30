@@ -17,6 +17,16 @@ final readonly class ResourceNamer
         $this->validateName($this->testNamespace);
     }
 
+    public static function parameterName(string $resource): string
+    {
+        $name = Str::camel(class_basename($resource));
+
+        // Avoid collisions with other parameters and local variables in the generated PHP.
+        return !preg_match('/^[a-zA-Z_]/', $name) || in_array($name, ['this', 'model', 'input', 'attributes', 'key', 'exception', 'prefix', 'value', 'trail', 'actor', 'detail'], true)
+            ? 'resource' . ucfirst($name)
+            : $name;
+    }
+
     public function identify(ModelDefinition $model, string $tableName, ?string $resourceName = null, string $applicationNamespace = 'App'): ResourceIdentity
     {
         if (trim($tableName) === '') {

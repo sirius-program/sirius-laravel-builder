@@ -17,12 +17,14 @@ final class SiriusLaravelBuilderServiceProvider extends ServiceProvider
 
     public function boot(): void
     {
+
         if ($this->app->runningInConsole()) {
-            $this->publishes((new StubRenderer)->publishPaths(), 'sirius-builder-stubs');
+            $paths = (new StubRenderer)->publishPaths();
+
+            $this->publishes($paths, 'sirius-builder-stubs');
+            $this->publishes(array_filter($paths, static fn (string $path): bool => basename($path) === 'displays-fields.stub'), 'sirius-builder-display-stub');
             $this->commands([MakeCrudCommand::class]);
-            $this->publishes([
-                __DIR__ . '/../config/sirius-builder.php' => config_path('sirius-builder.php'),
-            ], 'sirius-builder-config');
+            $this->publishes([__DIR__ . '/../config/sirius-builder.php' => config_path('sirius-builder.php')], 'sirius-builder-config');
         }
     }
 }
