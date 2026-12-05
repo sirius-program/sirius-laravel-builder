@@ -14,21 +14,22 @@ final readonly class FieldRenderer
 {
     public function __construct(private StubRenderer $stubs = new StubRenderer) {}
 
-    public function render(FieldPlan $plan, string $scope, string $property = 'form', string $indentation = ''): string
+    public function render(FieldPlan $plan, string $scope, string $property = 'form', string $indentation = '', bool $updating = false): string
     {
         if (!preg_match('/^[a-zA-Z][a-zA-Z0-9_-]*$/D', $scope) || !preg_match('/^[a-zA-Z_]\w*$/D', $property)) {
             throw new InvalidArgumentException('Use a stable HTML identifier and a Livewire property name.');
         }
 
-        $result = $indentation . $this->control($plan, $plan->field, $scope, $property);
+        $required = $plan->field->writable && $plan->validation->isRequired($updating);
+        $result = rtrim($this->control($plan, $plan->field, $scope, $property, $required), "\r\n");
         if ($plan->confirmation instanceof FieldDefinition) {
-            $result .= $indentation . $this->control($plan, $plan->confirmation, $scope, $property);
+            $result .= "\n" . rtrim($this->control($plan, $plan->confirmation, $scope, $property, $required), "\r\n");
         }
 
-        return $result;
+        return BladeIndentation::apply($result, $indentation) . "\n";
     }
 
-    private function control(FieldPlan $plan, FieldDefinition $field, string $scope, string $property): string
+    private function control(FieldPlan $plan, FieldDefinition $field, string $scope, string $property, bool $required): string
     {
         if (!preg_match('/^[a-zA-Z_]\w*$/D', $field->column)) {
             throw new InvalidArgumentException('Column cannot be represented as a Livewire field: ' . $field->column);
@@ -48,6 +49,12 @@ final readonly class FieldRenderer
         };
 
         $attributes = [];
+        if ($required && $component !== 'radio') {
+            $attributes[] = 'required';
+        } elseif ($field === $plan->confirmation && $plan->field->writable) {
+            $attributes[] = ':required="filled($' . $property . '[' . $this->literal($plan->field->column) . '] ?? null)"';
+        }
+
         if ($component === 'input' || $component === 'datetime-picker') {
             if (in_array($type, [FieldType::Email, FieldType::Url], true)) {
                 $attributes[] = 'type="text" inputmode="' . $type->value . '"';
@@ -82,19 +89,19 @@ final readonly class FieldRenderer
             $options = $type === FieldType::Boolean ? [['value' => '1', 'label' => 'Yes'], ['value' => '0', 'label' => 'No']] : $plan->options;
             $choices = [];
             foreach ($options as $index => $option) {
-                $choices[] = $this->stubs->render('field', [
+                $choices[] = rtrim($this->stubs->render('field', [
                     'namespace'  => $namespace,
                     'component'  => 'radio',
                     'binding'    => $property . '.' . $field->column,
                     'id'         => $scope . '-' . $field->column . '-' . $index,
                     'label'      => $this->literal($option['label']),
                     'attributes' => implode(' ', [...$attributes, 'name="' . $scope . '-' . $field->column . '"', ':value="' . $this->literal($option['value']) . '"']),
-                ]);
+                ]), "\r\n");
             }
 
             $group = 'x-' . $namespace . '::field';
 
-            return '<' . $group . ' :group="true" id="' . $scope . '-' . $field->column . '" :label="' . $this->literal($field->label) . '" error-key="' . $property . '.' . $field->column . '">' . "\n" . implode("\n", $choices) . "\n</" . $group . '>';
+            return '<' . $group . ' :group="true"' . ($required ? ' required' : '') . ' id="' . $scope . '-' . $field->column . '" :label="' . $this->literal($field->label) . '" error-key="' . $property . '.' . $field->column . '">' . "\n" . BladeIndentation::apply(implode("\n", $choices), '    ') . "\n</" . $group . '>';
         }
 
         if ($type === FieldType::Select && $field->enum instanceof EnumDefinition) {

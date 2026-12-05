@@ -14,6 +14,13 @@ final readonly class ValidationDefinition
      */
     public function __construct(public array $shared, public array $create, public array $update, public array $constraints = []) {}
 
+    public function isRequired(bool $updating): bool
+    {
+        $rules = $this->rules($updating);
+
+        return in_array('required', $rules, true) && !in_array('sometimes', $rules, true);
+    }
+
     /** @return list<string> */
     public function rules(bool $updating): array
     {

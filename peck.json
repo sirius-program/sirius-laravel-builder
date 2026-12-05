@@ -7,7 +7,8 @@
             "richtext",
             "dialogs",
             "normalizer",
-            "renderer"
+            "renderer",
+            "prefill"
         ],
         "paths": []
     }

@@ -151,7 +151,6 @@ final class CrudWizard
                         $count = count(array_filter($manifest->files, static fn (array $file): bool => $file['before'] !== $file['after']));
                         $output->writeln(__('Generation complete: :count files changed.', ['count' => $count]));
                         $output->writeln(__('Run: :command', ['command' => 'php vendor/bin/pest ' . $identity->testPath]));
-                        $output->writeln(__('Persistence actions require implementation.'));
 
                         return 0;
                     }

@@ -32,7 +32,7 @@ final readonly class ReadRenderer
         $model = '\\' . $this->resource->model->className;
         $query = $model . '::query()';
 
-        $members = ["\n    public function mount(?string \$id = null, ?string \$recordLabel = null): void\n    {\n        parent::mount(\$id, \$recordLabel ?? " . var_export($this->resourceLabel(true), true) . ");\n    }"];
+        $members = ["\n    public function mount(?string \$id = null, ?string \$recordLabel = null): void\n    {\n        parent::mount(\$id ?? " . var_export($this->feedbackId('table'), true) . ', $recordLabel ?? ' . var_export($this->resourceLabel(true), true) . ");\n    }"];
         if ($this->resource->model->softDeletes) {
             $query = "(\$this->filters['trash'] ?? '') === 'trashed' ? " . $model . '::onlyTrashed() : ' . $query;
             $members[] = <<<'PHP'
@@ -50,6 +50,7 @@ PHP;
             $class = '\\' . $this->resource->identity->actionNamespace . '\\' . $action;
             $success = var_export($this->feedbackId($ability), true);
             $failure = var_export($this->feedbackId('failure'), true);
+            $confirmation = var_export($this->feedbackId($ability . '-confirm') . '-', true);
             $members[] = <<<PHP
 
     public function {$ability}(int|string \$key): void
@@ -63,6 +64,7 @@ PHP;
             return;
         }
 
+        \$this->dispatch('dialog:hide', id: {$confirmation} . bin2hex((string) \$key));
         \$this->dispatch('toast:show', id: {$success});
     }
 PHP;
@@ -76,6 +78,7 @@ PHP;
             'query'        => $query,
             'members'      => implode("\n", $members),
             'actions_view' => var_export($this->resource->identity->viewName . '.row-actions', true),
+            'boolean_view' => var_export($this->resource->identity->viewName . '.boolean-badge', true),
         ]);
     }
 
@@ -103,6 +106,16 @@ PHP;
 
             if ($plan->column->type === 'decimal' && $plan->column->scale !== null && $plan->column->scale >= 0) {
                 $fields[$field->column]['scale'] = $plan->column->scale;
+            }
+        }
+
+        foreach (['__row_number', '_actions'] as $reserved) {
+            if (isset($fields[$reserved])) {
+                $key = $reserved . '_field';
+                while (isset($fields[$key])) {
+                    $key .= '_';
+                }
+                $fields[$reserved]['table_key'] = $key;
             }
         }
 
@@ -137,37 +150,51 @@ PHP;
         $members = "\n\n    #[\\Livewire\\Attributes\\Locked]\n    public int|string|null \$detailKey = null;";
 
         if ($dialog) {
-            $members .= "\n\n    public function showDetail(int|string \$key): void\n    {\n        \$this->detailKey = \$key;\n        \$this->dispatch('dialog:show', id: " . var_export($this->dialogId(), true) . ");\n    }";
+            $members .= "\n\n    public function showDetail(int|string \$key): void\n    {\n        \$this->detailKey = \$key;\n    }";
             $members .= "\n\n    public function closeDetail(): void\n    {\n        \$this->detailKey = null;\n    }";
         }
 
         return $members . "\n\n    #[\\Livewire\\Attributes\\Computed]\n    public function details(): array\n    {\n        {$subject} = " . $query . '->findOrFail($this->detailKey);' . $guard . "\n\n        return self::displayDetails({$subject}, ResourceTable::FIELDS);\n    }";
     }
 
-    public function content(bool $index): string
+    /** @return array<string, list<string>> */
+    public function sections(bool $index): array
     {
+        $tag = 'x-' . config('sirius-ui.namespace.blade', 'sirius') . '::';
         if (!$index) {
-            return $this->detailContents(indentation: '        ');
+            $route = $this->resource->identity->routes->namePrefix . 'index';
+
+            return ['body' => [$this->detailContents(), "<{$tag}button wire:navigate as=\"a\" :href=\"route('$route')\" icon=\"heroicon-o-arrow-left\" class=\"mt-3\">{{ " . $this->message('back') . " }}</{$tag}button>"]];
         }
 
         $alias = Str::after($this->resource->identity->viewName, 'livewire.') . '.resource-table';
-        $content = '        <livewire:' . $alias . ' :loading="false" />';
+        $sections = ['body' => ["<livewire:$alias :loading=\"false\" />"]];
 
         if ($this->resource->layout === Layout::Dialogs) {
-            $tag = 'x-' . config('sirius-ui.namespace.blade', 'sirius') . '::dialog';
-            $content .= "\n        <" . $tag . ' id="' . $this->dialogId() . '" :header="' . $this->message('details') . '" x-on:dialog:close="if ($event.target === $el && $wire.detailKey !== null) $wire.closeDetail()">' . "\n            <x-slot:body>\n                @if (\$detailKey !== null)\n" . $this->detailContents(indentation: '                   ') . "\n                @endif\n            </x-slot:body>\n        </" . $tag . '>';
+            $attributes = BladeIndentation::apply(DialogRenderer::closeAttribute('closeDetail'), '    ');
+            $details = $this->detailContents('            ');
+            $sections['dialogs'][] = <<<BLADE
+<{$tag}dialog id="{$this->dialogId()}" :header="ucwords({$this->message('details')})"
+{$attributes}>
+    <x-slot:body>
+        @if (\$detailKey !== null)
+{$details}
+        @endif
+    </x-slot:body>
+</{$tag}dialog>
+BLADE;
+            $sections['alerts'][] = DialogRenderer::failureAlert($tag, $this->dialogId());
         }
 
-        $tag = 'x-' . config('sirius-ui.namespace.blade', 'sirius') . '::';
         foreach (array_keys($this->mutations()) as $ability) {
-            $content .= "\n        <" . $tag . 'toast id="' . $this->feedbackId($ability) . '" variant="success" :title="' . $this->message('success') . '" :text="' . $this->message('completed.' . $ability) . '" />';
+            $sections['toasts'][] = "<{$tag}toast id=\"" . $this->feedbackId($ability) . '" variant="success" :title="' . $this->message('success') . '" :text="' . $this->message('completed.' . $ability) . '" />';
         }
 
         if ($this->mutations() !== []) {
-            $content .= "\n        <" . $tag . 'alert id="' . $this->feedbackId('failure') . '" variant="danger" :title="' . $this->message('failed') . '" :text="' . $this->message('failure_message') . '" :closable="true" />';
+            $sections['alerts'][] = "<{$tag}alert id=\"" . $this->feedbackId('failure') . '" variant="danger" :title="' . $this->message('failed') . '" :text="' . $this->message('failure_message') . '" :closable="true" />';
         }
 
-        return $content;
+        return $sections;
     }
 
     public function rowActions(): string
@@ -177,12 +204,12 @@ PHP;
         $key = '{{ \Illuminate\Support\Js::from($record->getKey()) }}';
         $tag = 'x-' . config('sirius-ui.namespace.blade', 'sirius') . '::';
         $view = $pages
-            ? $this->rowLink('view', 'eye', $prefix . 'show')
-            : $this->rowButton('view', 'eye', 'wire:click="$parent.showDetail(' . $key . ')"');
+            ? $this->rowLink('view', 'eye', 'info', $prefix . 'show')
+            : $this->dialogButton('view', 'eye', 'info', $this->dialogId(), '$wire.$parent.showDetail(' . $key . ')');
         $lines = [$this->whenAllowed('view', $view)];
 
-        if ($pages && $this->resource->operations->includes(Operation::Update)) {
-            $lines[] = $this->whenAllowed('update', $this->rowLink('edit', 'pencil', $prefix . 'edit'), false);
+        if ($this->resource->operations->includes(Operation::Update)) {
+            $lines[] = $this->whenAllowed('update', $pages ? $this->rowLink('edit', 'pencil', 'warning', $prefix . 'edit') : $this->dialogButton('edit', 'pencil', 'warning', $this->feedbackId('form'), '$wire.$parent.openUpdate(' . $key . ')'), false);
         }
 
         foreach (array_keys($this->mutations()) as $ability) {
@@ -192,21 +219,33 @@ PHP;
                 default       => 'trash',
             };
 
-            $click = 'wire:click="' . $ability . '(' . $key . ')"';
-            if ($ability === 'restore') {
-                $markup = $this->rowButton($ability, $icon, $click);
-            } else {
-                $id = $this->feedbackId($ability . '-confirm') . '-{{ bin2hex((string) $record->getKey()) }}';
-                $markup = $this->rowButton($ability, $icon, 'data-sir-dialog-open="' . $id . '"');
-                $markup .= "\n    <" . $tag . 'alert id="' . $id . '" variant="warning" :title="' . $this->message('confirm.' . $ability) . '" :text="' . $this->message('warning.' . $ability) . '">';
-                $markup .= "\n        <x-slot:footer>\n            <" . $tag . 'button data-sir-dialog-close>{{ ' . $this->message('cancel') . ' }}</' . $tag . 'button>';
-                $markup .= "\n            <" . $tag . 'button variant="danger" data-sir-dialog-close ' . $click . '>{{ ' . $this->message($ability) . ' }}</' . $tag . 'button>' . "\n        </x-slot:footer>\n    </" . $tag . 'alert>';
-            }
+            $variant = match ($ability) {
+                'restore' => 'success',
+                default   => 'danger',
+            };
+
+            $method = $ability . '(' . $key . ')';
+            $id = $this->feedbackId($ability . '-confirm') . '-{{ bin2hex((string) $record->getKey()) }}';
+            $markup = $this->rowButton($ability, $icon, $variant, 'data-sir-dialog-open="' . $id . '"');
+            $markup .= "\n    <" . $tag . 'alert id="' . $id . '" variant="warning" icon="heroicon-o-exclamation-triangle" :title="' . $this->message('confirm.' . $ability) . '" :text="' . $this->message('warning.' . $ability) . '">';
+            $markup .= "\n        <x-slot:footer>\n            <" . $tag . 'button icon="heroicon-o-x-mark" data-sir-dialog-close>{{ ' . $this->message('cancel') . ' }}</' . $tag . 'button>';
+            $label = $this->message($ability);
+            $markup .= <<<BLADE
+
+            <form wire:submit="{$method}">
+                <{$tag}button type="submit" variant="{$variant}" icon="heroicon-o-{$icon}" wire:loading.class="sir-button--loading" wire:target="{$method}">
+                    {{ {$label} }}
+                </{$tag}button>
+            </form>
+        </x-slot:footer>
+    </{$tag}alert>
+BLADE;
 
             $lines[] = $this->whenAllowed($ability, $markup, $ability !== 'delete');
         }
 
-        return implode("\n", $lines);
+        return '<div class="sir-table-actions" style="justify-content: center">' . "\n"
+            . BladeIndentation::apply(implode("\n", $lines), '    ') . "\n</div>";
     }
 
     private function feedbackId(string $suffix): string
@@ -216,30 +255,42 @@ PHP;
 
     private function detailContents(string $indentation = ''): string
     {
-        $lines = $indentation . "<dl>\n";
-        $lines .= $indentation . "    @forelse (\$this->details as \$field)\n";
-        $lines .= $indentation . "        <dt>{{ \$field['label'] }}</dt>\n";
-        $lines .= $indentation . "        <dd>{{ \$field['value'] }}</dd>\n";
-        $lines .= $indentation . "    @empty\n";
-        $lines .= $indentation . "        <dd>{{ __('sirius-crud.empty_fields') }}</dd>\n";
-        $lines .= $indentation . "    @endforelse\n";
-        $lines .= $indentation . '</dl>';
-
-        return $lines;
+        return BladeIndentation::apply(<<<'BLADE'
+@if ($this->details)
+    <dl class="grid gap-3">
+        @foreach ($this->details as $field)
+            <div class="grid gap-1 border-s-2 ps-3">
+                <dt class="text-sm font-semibold opacity-75">{{ $field['label'] }}</dt>
+                <dd class="wrap-anywhere whitespace-pre-line">{{ $field['value'] }}</dd>
+            </div>
+        @endforeach
+    </dl>
+@else
+    <p>{{ __('sirius-crud.empty_fields') }}</p>
+@endif
+BLADE, $indentation);
     }
 
-    private function rowLink(string $label, string $icon, string $route): string
+    private function rowLink(string $label, string $icon, string $variant, string $route): string
     {
         $tag = 'x-' . config('sirius-ui.namespace.blade', 'sirius') . '::';
 
-        return '    <' . $tag . 'tooltip :text="' . $this->message($label) . '"><' . $tag . 'link wire:navigate :href="route(' . var_export($route, true) . ', $record)" :aria-label="' . $this->message($label) . '"><' . $tag . 'icon name="heroicon-o-' . $icon . '" size="sm" /></' . $tag . 'link></' . $tag . 'tooltip>';
+        return '    <' . $tag . 'tooltip :text="' . $this->message($label) . '"><' . $tag . 'button wire:navigate as="a" :href="route(' . var_export($route, true) . ', $record)" variant="' . $variant . '" size="sm" icon="heroicon-o-' . $icon . '" :aria-label="' . $this->message($label) . '" /></' . $tag . 'tooltip>';
     }
 
-    private function rowButton(string $label, string $icon, string $attributes): string
+    private function dialogButton(string $label, string $icon, string $variant, string $id, string $action): string
+    {
+        $tag = 'x-' . config('sirius-ui.namespace.blade', 'sirius') . '::';
+        $button = DialogRenderer::triggerButton($tag, $id, $action, $icon, 'sm', $variant, '', ':aria-label="' . $this->message($label) . '"');
+
+        return '<' . $tag . 'tooltip :text="' . $this->message($label) . '">' . "\n" . BladeIndentation::apply($button, '    ') . "\n</" . $tag . 'tooltip>';
+    }
+
+    private function rowButton(string $label, string $icon, string $variant, string $attributes): string
     {
         $tag = 'x-' . config('sirius-ui.namespace.blade', 'sirius') . '::';
 
-        return '    <' . $tag . 'tooltip :text="' . $this->message($label) . '"><' . $tag . 'button size="sm" variant="ghost" icon="heroicon-o-' . $icon . '" :aria-label="' . $this->message($label) . '" ' . $attributes . ' /></' . $tag . 'tooltip>';
+        return '    <' . $tag . 'tooltip :text="' . $this->message($label) . '"><' . $tag . 'button size="sm" variant="' . $variant . '" icon="heroicon-o-' . $icon . '" :aria-label="' . $this->message($label) . '" ' . $attributes . ' /></' . $tag . 'tooltip>';
     }
 
     private function whenAllowed(string $ability, string $markup, ?bool $trashed = null): string

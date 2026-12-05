@@ -24,7 +24,7 @@ class Preflight
     public function errors(): array
     {
         $errors = [];
-        foreach ([Component::class => 'livewire/livewire:^4.0', SiriusUiServiceProvider::class => 'sirius/ui:^0.1.0'] as $class => $package) {
+        foreach ([Component::class => 'livewire/livewire:^4.0', SiriusUiServiceProvider::class => 'sirius/ui:^0.1.2'] as $class => $package) {
             if (!$this->dependencyAvailable($class)) {
                 $errors[] = 'Missing dependency: install ' . $package . ' with Composer.';
             }

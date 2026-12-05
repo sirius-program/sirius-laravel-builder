@@ -11,6 +11,7 @@ use Sirius\LaravelBuilder\Generators\FieldRenderer;
 use Sirius\LaravelBuilder\Generators\StubRenderer;
 use Sirius\LaravelBuilder\Inference\FieldPlanner;
 use Sirius\Ui\SiriusUiServiceProvider;
+use Sirius\Ui\Table\Column;
 use Tests\Fixtures\Discovery\Enums\Status;
 
 it('publishes independent overridable templates and keeps customized files on republish', function (): void {
@@ -40,6 +41,9 @@ it('renders each supported Sirius control from schema metadata', function (Field
     expect($blade)->toContain('<x-sirius::' . $component, 'wire:model="form.sample"', 'error-key="form.sample"', 'id="example-sample"');
     if ($type === FieldType::Password) {
         expect($blade)->toContain('Repeat secret', 'form.sample_confirmation')->not->toContain('value=');
+        expect(substr_count($blade, ' required '))->toBe(2);
+        $edit = (new FieldRenderer)->render($plan, 'example', updating: true);
+        expect($edit)->not->toContain(' required ')->toContain(':required="filled($form[\'sample\'] ?? null)"');
     }
     if ($type === FieldType::Select) {
         expect($blade)->not->toContain('search-url');
@@ -58,7 +62,7 @@ it('keeps the chosen boolean presentation when editing validation', function (st
     $html = (new FieldRenderer)->render($plan->withValidation($plan->validation), 'item');
     expect($html)->toContain('<x-sirius::' . $control, 'wire:model="form.enabled"');
     if ($control === 'radio') {
-        expect($html)->toContain('Yes', 'No', 'item-enabled-0', 'item-enabled-1');
+        expect($html)->toContain('Yes', 'No', 'item-enabled-0', 'item-enabled-1', ':group="true" required');
     }
 })->with(['checkbox', 'switch', 'radio']);
 
@@ -111,4 +115,19 @@ it('publishes a complete shared display trait independently of other stubs', fun
         ->not->toContain('%{', 'ResourceTable::');
     expect(str_replace("\r\n", "\n", $trait))->toBe((new StubRenderer)->render('displays-fields', []));
     expect(file_get_contents($directory . '/field.stub'))->toBe('custom field');
+});
+
+it('renders localized boolean badges and leaves null empty', function (): void {
+    file_put_contents(base_path('composer.json'), json_encode(['autoload' => ['psr-4' => ['App\\' => 'app/']]], JSON_THROW_ON_ERROR));
+    $this->app->register(SiriusUiServiceProvider::class);
+    app('files')->ensureDirectoryExists(lang_path());
+    file_put_contents(lang_path('id.json'), json_encode(['Yes' => 'Ya', 'No' => 'Tidak'], JSON_THROW_ON_ERROR));
+    app()->setLocale('id');
+    $blade = (new StubRenderer)->render('boolean-badge', ['namespace' => 'sirius']);
+    $column = new Column('active', 'Active');
+    $render = static fn (?bool $value): string => Blade::render($blade, ['column' => $column, 'record' => ['active' => $value]]);
+
+    expect($render(true))->toContain('sir-tone--success', 'Ya')
+        ->and($render(false))->toContain('sir-tone--danger', 'Tidak')
+        ->and(trim($render(null)))->toBe('');
 });

@@ -60,6 +60,7 @@ final readonly class WizardFields
                 }
             }
 
+            $plan = null;
             do {
                 try {
                     $default = $old?->field->enum->className ?? $old?->field->type->value;
@@ -77,16 +78,15 @@ final readonly class WizardFields
                     $previousControl = $old?->field->control;
                     $control = $controls === [] ? null : select(__('Input control for :column', ['column' => $column->name]), $controls, default: in_array($previousControl, $controls, true) ? $previousControl : $controls[0]);
                     $plan = (new FieldPlanner)->plan($table, $column, $type, $label, $endpoint, $enum, $options, $model->cast($column->name), $confirmation, $control);
-                    break;
                 } catch (InvalidArgumentException $exception) {
                     $this->messages->warn(__($exception->getMessage()));
                     if (!confirm(__('Choose another mapping?'), true)) {
                         continue 2;
                     }
                 }
-            } while (true);
+            } while (!$plan instanceof FieldPlan);
 
-            $baseline = $old && $old->field->type === $type && $old->field->enum == $enum ? $old->validation : $plan->validation;
+            $baseline = $old && $old->field->type === $plan->field->type && $old->field->enum == $plan->field->enum ? $old->validation : $plan->validation;
             do {
                 try {
                     $rules = [];

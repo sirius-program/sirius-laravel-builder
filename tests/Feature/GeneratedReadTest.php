@@ -29,6 +29,8 @@ it('loads scoped index and detail without generating any mutations', function (L
         $table->string('slug');
         $table->string('title');
         $table->string('internal');
+        $table->string('__row_number')->default('source number');
+        $table->string('_actions')->default('source actions');
         $table->string('secret');
         $table->string('password');
         $table->decimal('price', 8, 2);
@@ -43,8 +45,8 @@ it('loads scoped index and detail without generating any mutations', function (L
     $plans = [];
     foreach ($schema->columns as $column) {
         $type = match ($column->name) {
-            'slug','title','internal','secret' => FieldType::Text,
-            'password'                         => FieldType::Password, 'price' => FieldType::Number, default => null,
+            'slug','title','internal','secret','__row_number','_actions' => FieldType::Text,
+            'password'                                                   => FieldType::Password, 'price' => FieldType::Number, default => null,
         };
 
         if ($type !== null) {
@@ -54,6 +56,8 @@ it('loads scoped index and detail without generating any mutations', function (L
 
     $resource = new ResourceDefinition($definition, $identity, new OperationSelection(true, []), $layout, fields: array_column($plans, 'field'), fieldPlans: $plans);
     $manifest = (new ResourceArtifacts)->plan($resource, 'slug', false, false);
+    expect($manifest->files)->not->toHaveKey($identity->viewPath . '/row-number.blade.php')
+        ->not->toHaveKey($identity->viewPath . '/table-layout.blade.php');
     (new ArtifactWriter)->apply($manifest);
 
     $alias = $layout === Layout::Pages ? 'user' : 'admin.product-category';
@@ -61,6 +65,8 @@ it('loads scoped index and detail without generating any mutations', function (L
         ->toContain('<livewire:' . $alias . '.resource-table :loading="false" />');
 
     $tableSource = file_get_contents(app_path('Livewire/' . str_replace('\\', '/', $identity->name) . '/ResourceTable.php'));
+
+    expect($tableSource)->toContain('new RowNumberColumn(', "new Column('_actions',")->not->toContain('presentationKey');
 
     expect(str_replace("\r\n", "\n", $tableSource))->toContain(str_replace("\r\n", "\n", <<<'PHP'
     public const array FIELDS = [
@@ -109,11 +115,11 @@ PHP));
     $directory = lang_path('id');
 
     (new Filesystem)->ensureDirectoryExists($directory);
-    file_put_contents($directory . '/sirius-crud.php', "<?php return ['pages' => ['index' => 'Daftar :resource']];");
+    file_put_contents($directory . '/sirius-crud.php', "<?php return ['pages' => ['index' => 'Daftar :Resource']];");
     file_put_contents(lang_path('id.json'), json_encode([str(class_basename($identity->name))->headline()->lower()->toString() => 'produk'], JSON_THROW_ON_ERROR));
 
     app()->setLocale('id');
-    Livewire::test($index)->assertSee('Daftar produk');
+    Livewire::test($index)->assertSee('Daftar Produk');
     app()->setLocale('en');
 
     foreach (range(1, 14) as $i) {
@@ -130,11 +136,24 @@ PHP));
     }
 
     $component = Livewire::test($table)->assertSee('Product 01')->assertDontSee('Product 11')
-        ->assertDontSee('internal-value')->assertDontSee('hash-value')->assertDontSee('password-value');
+        ->assertSee('source number')->assertSee('source actions')->assertDontSee('internal-value')->assertDontSee('hash-value')->assertDontSee('password-value');
 
+    $rowNumbers = static function (string $html): array {
+        $document = new DOMDocument;
+        $document->loadHTML($html, LIBXML_NOERROR | LIBXML_NOWARNING);
+
+        $numbers = [];
+        foreach ((new DOMXPath($document))->query('//tr[@data-table-row]/td[1]') as $cell) {
+            $numbers[] = (int) trim($cell->textContent);
+        }
+
+        return $numbers;
+    };
     $component->call('goToPage', 2)->assertSee('Product 11')->assertDontSee('Product 01');
+    expect($rowNumbers($component->html()))->toBe([11, 12]);
     $component->call('sortBy', 'title')->call('sortBy', 'title')->assertSee('Product 12')->assertDontSee('Product 01');
     $component->set('search', 'Product 03')->assertSee('Product 03')->assertDontSee('Product 12');
+    expect($rowNumbers($component->html()))->toBe([1]);
     $component->set('search', '')->set('filters.trash', 'trashed')->assertSee('Product 13')->assertDontSee('Product 01');
 
     Livewire::test($table)->call('sortBy', 'internal')->assertStatus(422);

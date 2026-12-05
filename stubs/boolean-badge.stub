@@ -1,0 +1,4 @@
+@php($value = $column->displayValue($record))
+@if ($value !== null)
+    <x-%{namespace}%::badge :variant="$value ? 'success' : 'danger'" size="sm">{{ $value ? __('Yes') : __('No') }}</x-%{namespace}%::badge>
+@endif

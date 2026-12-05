@@ -76,11 +76,6 @@ final readonly class ResourceArtifacts
             $crumbBlock = new ManagedBlock($crumbSource, $owner);
         }
 
-        $form = '';
-        foreach ($resource->fieldPlans as $field) {
-            $form .= $this->fields->render($field, Str::slug(str_replace('\\', '-', $owner)), indentation: '        ');
-        }
-
         $create = $resource->operations->includes(Operation::Create);
         $update = $resource->operations->includes(Operation::Update);
         if ($create || $update) {
@@ -88,6 +83,7 @@ final readonly class ResourceArtifacts
         }
 
         $read = new ReadRenderer($resource);
+        $forms = new FormRenderer($resource, $this->fields);
         $traitPath = 'app/Traits/DisplaysFields.php';
 
         if ($manifest->read($traitPath) === null) {
@@ -101,6 +97,12 @@ final readonly class ResourceArtifacts
         }
 
         $this->file($manifest, 'app/Livewire/' . $path . '/ResourceTable.php', $read->table($this->stubs));
+        foreach ($resource->fieldPlans as $plan) {
+            if ($plan->field->type === FieldType::Boolean) {
+                $this->file($manifest, $id->viewPath . '/boolean-badge.blade.php', $this->stubs->render('boolean-badge', ['namespace' => config('sirius-ui.namespace.blade', 'sirius')]));
+                break;
+            }
+        }
         $this->file($manifest, $id->viewPath . '/row-actions.blade.php', $read->rowActions());
 
         foreach ($pages as $page => $suffix) {
@@ -116,25 +118,37 @@ final readonly class ResourceArtifacts
             $mountBody = $guard;
             if ($page === 'show') {
                 $mountBody .= "\n        \$this->detailKey = {$subject}->getKey();";
+            } elseif ($page === 'edit') {
+                $mountBody .= "\n        \$this->{$parameter}Key = {$subject}->getKey();\n        \$this->fillForm({$subject});";
             }
 
-            $members = "public array \$form = [];\n\n    public function mount(" . $mount . "): void\n    {\n        " . $mountBody . "\n    }";
-
             $dialog = $page === 'index' && $resource->layout === Layout::Dialogs;
+            $formProperty = $dialog ? 'public ?array $form = null;' : 'public array $form = ' . ($page === 'create' ? $forms->createDefaults() : '[]') . ';';
+            $members = $formProperty . "\n\n    public function mount(" . $mount . "): void\n    {\n        " . $mountBody . "\n    }";
+
             if (in_array($page, ['create', 'edit'], true) || ($dialog && ($create || $update))) {
                 $validation = '\\' . ValidationRenderer::className($resource);
 
-                $rules = [];
+                $rules = $dialog ? ['if ($this->formMode === null) {', '    return [];', '}', ''] : [];
                 if ($page === 'edit' || ($dialog && $update)) {
                     $members = "#[\\Livewire\\Attributes\\Locked]\n    public int|string|null \${$parameter}Key = null;\n\n    " . $members;
 
                     if ($page === 'edit') {
-                        $members = substr($members, 0, -1) . "    \$this->{$parameter}Key = {$subject}->getKey();\n    }";
+                        $members = "use \\App\\Traits\\DisplaysFields;\n\n    " . $members;
                     }
 
                     $rules[] = 'if ($this->' . $parameter . 'Key !== null) {';
-                    $rules[] = '    return ' . $validation . '::updateRules(' . $model . "::query()->findOrFail(\$this->{$parameter}Key), \$this->form, 'form.');";
+                    $rules[] = '    ' . $subject . ' = ' . $model . "::query()->findOrFail(\$this->{$parameter}Key);";
+                    if ($resource->policy->enforce) {
+                        $rules[] = "    \\Illuminate\\Support\\Facades\\Gate::authorize('update', {$subject});";
+                    }
+                    $rules[] = '    return ' . $validation . "::updateRules({$subject}, \$this->form, 'form.');";
                     $rules[] = '}';
+                    $rules[] = '';
+                }
+
+                if ($resource->policy->enforce && ($page === 'create' || ($dialog && $create))) {
+                    $rules[] = "\\Illuminate\\Support\\Facades\\Gate::authorize('create', {$model}::class);";
                 }
 
                 $rules[] = $page === 'create' || ($dialog && $create)
@@ -154,8 +168,9 @@ final readonly class ResourceArtifacts
                 }
 
                 $target = $confirmations === [] ? '$field' : '([' . implode(', ', $confirmations) . '][$field] ?? $field)';
-                $members .= "\n\n    public function updatedForm(mixed \$value, ?string \$field = null): void\n    {\n        if (\$field === null) {\n            \$this->validateForm();\n            return;\n        }\n        \$this->validateOnly('form.' . " . $target . ");\n    }";
+                $members .= "\n\n    public function updatedForm(mixed \$value, ?string \$field = null): void\n    {\n        if (\$field === null) {\n            \$this->validateForm();\n            return;\n        }\n\n        \$this->validateOnly('form.' . " . $target . ");\n    }\n";
                 $members .= "\n\n    public function validateForm(): void\n    {\n        if (\$this->rules() !== []) {\n            \$this->validate();\n        }\n    }";
+                $members .= $forms->members($page);
             }
 
             if ($dialog || $page === 'show') {
@@ -168,24 +183,28 @@ final readonly class ResourceArtifacts
                 $this->stubs->render('livewire', ['namespace' => $id->livewireNamespace, 'class' => $class, 'members' => $members, 'view' => var_export($id->viewName . '.' . $page, true)])
             );
 
-            $content = '        <h1>{{ ' . $read->message('pages.' . $page) . ' }}</h1>';
-
-            if ($page === 'show' || $page === 'index') {
-                $content .= "\n" . $read->content($page === 'index');
+            $heading = $read->message('pages.' . $page);
+            $content = "        <x-slot:header>\n            <h2 class=\"font-bold\">{{ ucwords($heading) }}</h2>\n        </x-slot:header>";
+            $sections = in_array($page, ['index', 'show'], true) ? $read->sections($page === 'index') : [];
+            if ($page !== 'show' && ($create || $update)) {
+                $sections = array_merge_recursive($sections, $forms->sections($page, $read));
             }
 
-            if (in_array($page, ['create', 'edit'], true)) {
-                $content .= "\n" . str_replace('wire:model="', 'wire:model.blur="', $form);
+            foreach (['body', 'dialogs', 'alerts', 'toasts'] as $group) {
+                if (isset($sections[$group])) {
+                    $separator = in_array($group, ['body', 'dialogs'], true) ? "\n\n" : "\n";
+                    $content .= "\n\n" . BladeIndentation::apply(implode($separator, $sections[$group]), '        ');
+                }
             }
 
             $card = 'x-' . config('sirius-ui.namespace.blade', 'sirius') . '::card';
             $content = '<' . $card . ' id="' . Str::slug(str_replace('\\', '-', $owner)) . '-' . $page . '">' . "\n" . $content . "\n    </" . $card . '>';
+            if ($page === 'index' && $create) {
+                $content = $forms->createTrigger($read) . "\n\n    " . $content;
+            }
 
-            $this->file(
-                $manifest,
-                $id->viewPath . '/' . $page . '.blade.php',
-                $this->stubs->render('view', ['content' => $content])
-            );
+            $view = $this->stubs->render('view', ['content' => $dialog ? DialogRenderer::indexContent($content) : $content]);
+            $this->file($manifest, $id->viewPath . '/' . $page . '.blade.php', $view);
 
             $routes[] = '    \Illuminate\Support\Facades\Route::get(' . var_export($url, true) . ', \\' . $fqcn . '::class)->name(' . var_export($name, true) . ')' . ($page === 'show' && $resource->model->softDeletes ? '->withTrashed()' : '') . ';';
             $manifest->routes[] = 'GET ' . $url . ' ' . $name;

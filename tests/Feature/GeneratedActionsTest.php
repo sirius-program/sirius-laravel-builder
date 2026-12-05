@@ -10,6 +10,7 @@ use App\Actions\Entry\UpdateAction;
 use App\Livewire\Entry\CreatePage;
 use App\Livewire\Entry\EditPage;
 use App\Policies\ActionEntryPolicy;
+use App\Traits\DisplaysFields;
 use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Auth\GenericUser;
 use Illuminate\Database\Eloquent\Builder;
@@ -18,11 +19,15 @@ use Illuminate\Database\Eloquent\ModelNotFoundException;
 use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Support\Facades\Gate;
 use Illuminate\Support\Facades\Hash;
+use Illuminate\Support\Facades\Route;
 use Illuminate\Support\Facades\Schema;
 use Illuminate\Validation\ValidationException;
+use Livewire\Attributes\Reactive;
 use Livewire\Livewire;
 use Sirius\LaravelBuilder\Definitions\FieldType;
+use Sirius\LaravelBuilder\Definitions\Layout;
 use Sirius\LaravelBuilder\Definitions\ModelDefinition;
+use Sirius\LaravelBuilder\Definitions\Operation;
 use Sirius\LaravelBuilder\Definitions\OperationSelection;
 use Sirius\LaravelBuilder\Definitions\ResourceDefinition;
 use Sirius\LaravelBuilder\Generators\ArtifactWriter;
@@ -91,7 +96,16 @@ it('executes generated actions with scoped keys, policy decisions and validated 
     }
 
     (new ArtifactWriter)->apply($manifest);
+    $view = file_get_contents(base_path($identity->viewPath . '/create.blade.php'));
+    expect($view)->toMatch('/^ {8}<form wire:submit="saveCreate".*\R {12}<div class="grid gap-3">\R {16}<x-sirius::input /m')
+        ->toMatch('/^ {20}<x-sirius::button type="submit"/m')
+        ->toMatch('/^ {8}<\/form>$/m');
 
+    if (!trait_exists(DisplaysFields::class)) {
+        require app_path('Traits/DisplaysFields.php');
+    }
+    Route::get('/entries', static fn (): string => '')->name('entries.index');
+    Route::getRoutes()->refreshNameLookups();
     require app_path('Validation/EntryValidation.php');
 
     foreach ($manifest->files as $path => $file) {
@@ -175,7 +189,9 @@ it('executes generated actions with scoped keys, policy decisions and validated 
 
     require app_path('Livewire/Entry/EditPage.php');
 
-    Livewire::test(EditPage::class, ['entry' => $record])
+    $editor = Livewire::test(EditPage::class, ['entry' => $record])
+        ->assertSet('form.name', 'Example')
+        ->assertSet('form.secret', null)
         ->set('form', [...$input, 'secret' => '', 'secret_confirmation' => ''])
         ->call('validateForm')->assertHasNoErrors();
 
@@ -202,6 +218,8 @@ it('executes generated actions with scoped keys, policy decisions and validated 
 
     $allowed = [];
 
+    $component->call('saveCreate')->assertForbidden();
+    $editor->call('saveUpdate')->assertForbidden();
     expect(fn () => $update->handle($key, $input))->toThrow(AuthorizationException::class)
         ->and(fn () => $delete->handle($key))->toThrow(AuthorizationException::class);
 
@@ -251,6 +269,68 @@ it('executes generated actions with scoped keys, policy decisions and validated 
     $readOnly = new ResourceDefinition($definition, $identity, new OperationSelection(true, []));
     $files = $generator->plan($readOnly, 'entry_key', false, false)->files;
     expect(array_filter(array_keys($files), static fn (string $path): bool => str_starts_with($path, 'app/Actions/') || str_starts_with($path, 'app/Policies/')))->toBe([]);
+});
+
+it('protects dialog open and submit when a write permission changes', function (): void {
+    Schema::create('action_entries', static function (Blueprint $table): void {
+        $table->uuid('entry_key')->primary();
+        $table->string('name');
+        $table->softDeletes();
+    });
+
+    $entry = ActionEntry::create(['name' => 'Original']);
+    $definition = new ModelDefinition(ActionEntry::class, 'ActionEntry', true);
+    $identity = (new ResourceNamer)->identify($definition, 'action_entries', 'ProtectedDialog');
+    $column = FieldFixtures::column(['name' => 'name']);
+    $plan = (new FieldPlanner)->plan(FieldFixtures::table([$column]), $column, FieldType::Text);
+    $resource = new ResourceDefinition($definition, $identity, new OperationSelection(true, [Operation::Create, Operation::Update]), Layout::Dialogs, fields: [$plan->field], fieldPlans: [$plan]);
+
+    (new ArtifactWriter)->apply((new ResourceArtifacts)->plan($resource, 'entry_key', false, false));
+    $view = file_get_contents(base_path($identity->viewPath . '/index.blade.php'));
+    foreach (['create', 'update'] as $mode) {
+        expect($view)->toContain("                    @if (\$formMode === '$mode')\n                        <form ", "\n                                <x-sirius::input ");
+    }
+    expect($view)->toMatch('/^ {36}<x-sirius::button type="submit"/m')
+        ->toMatch('/^ {24}<\/form>\R {20}@endif\R {16}<\/x-slot:body>/m');
+    if (!trait_exists(DisplaysFields::class)) {
+        require app_path('Traits/DisplaysFields.php');
+    }
+
+    require app_path('Validation/ProtectedDialogValidation.php');
+    require app_path('Livewire/ProtectedDialog/IndexPage.php');
+    require app_path('Livewire/ProtectedDialog/ResourceTable.php');
+    require app_path('Actions/ProtectedDialog/CreateAction.php');
+    require app_path('Actions/ProtectedDialog/UpdateAction.php');
+
+    $this->actingAs(new GenericUser(['id' => 1]));
+    $writes = false;
+
+    Gate::before(static function ($user, string $ability) use (&$writes): bool {
+        return in_array($ability, ['view', 'viewAny'], true) || $writes;
+    });
+
+    $index = $identity->livewireNamespace . '\\IndexPage';
+    Livewire::test($index)->assertDontSeeHtml('class="mb-3 sir-button')->assertDontSeeHtml('aria-label="Edit"')->call('openCreate')->assertForbidden();
+    Livewire::test($index)->call('openUpdate', $entry->getKey())->assertForbidden();
+
+    $writes = true;
+    $refresh = 'table:refresh.protecteddialog-table';
+    $loading = new ReflectionProperty($identity->livewireNamespace . '\\ResourceTable', 'loading');
+    expect($loading->getAttributes(Reactive::class))->toBeEmpty();
+    Livewire::test($index)->call('openCreate')->assertNotDispatched($refresh)
+        ->call('saveCreate')->assertHasErrors('form.name')->assertNotDispatched($refresh)
+        ->call('closeForm')->assertNotDispatched($refresh);
+    $create = Livewire::test($index)->call('openCreate');
+    $edit = Livewire::test($index)->call('openUpdate', $entry->getKey())->assertSet('form.name', 'Original');
+    $writes = false;
+
+    $create->call('saveCreate')->assertForbidden();
+    $edit->call('saveUpdate')->assertForbidden();
+    expect(ActionEntry::count())->toBe(1)->and($entry->fresh()->name)->toBe('Original');
+    $writes = true;
+    Livewire::test($index)->call('openCreate')->set('form.name', 'Created')->call('saveCreate')->assertDispatched($refresh);
+    Livewire::test($index)->call('openUpdate', $entry->getKey())->assertNotDispatched($refresh)
+        ->set('form.name', 'Edited')->assertNotDispatched($refresh)->call('saveUpdate')->assertDispatched($refresh);
 });
 
 it('hashes passwords with plain attributes and verifies custom setters before saving', function (): void {

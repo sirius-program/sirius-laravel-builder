@@ -42,6 +42,22 @@ it('loads generated pages and trails and regenerates without duplicate registrat
 
     $run();
 
+    $indexView = file_get_contents(resource_path('views/livewire/' . str($name)->kebab() . '/index.blade.php'));
+    $trigger = $layout === 'pages' ? '<x-sirius::button wire:navigate' : '<x-sirius::button data-crud-create';
+    expect($indexView)->toMatch('~' . preg_quote($trigger, '~') . '.*<x-sirius::card[^>]*>\s*<x-slot:header>\s*<h2\b[^>]*>.*?</h2>\s*</x-slot:header>\s*<livewire:~s');
+
+    if ($layout === 'dialogs') {
+        expect($indexView)->toMatch('~<livewire:[^>]+/>\R\R\s*<x-sirius::dialog~')
+            ->toMatch('~</x-sirius::dialog>\R\R\s*<x-sirius::alert~')
+            ->toMatch('~<x-sirius::alert[^\r\n]+/>\R\R\s*<x-sirius::toast~')
+            ->not->toMatch('~<x-sirius::toast.*<x-sirius::(?:alert|dialog)\b~s');
+    } else {
+        foreach (['create', 'show', 'edit'] as $page) {
+            $view = file_get_contents(resource_path('views/livewire/' . str($name)->kebab() . '/' . $page . '.blade.php'));
+            expect($view)->toContain('<x-slot:header>', 'sirius-crud.pages.' . $page);
+        }
+    }
+
     foreach (['Feature', 'Browser'] as $suite) {
         $file = base_path('tests/' . $suite . '/' . str_replace('\\', '/', $testGroup) . '/' . $name . 'Test.php');
         expect(file_get_contents($file))->toContain('namespace Tests\\' . $suite . '\\' . $testGroup . ';');
@@ -65,10 +81,10 @@ it('loads generated pages and trails and regenerates without duplicate registrat
     Route::getRoutes()->refreshNameLookups();
     $route = Route::getRoutes()->getByName('entries.index');
     config()->set('livewire.component_layout', 'fixture-layout');
-    $this->get('/entries')->assertOk()->assertSee('Index');
+    $this->get('/entries')->assertOk()->assertSee($name . ' List');
 
     expect($route)->not->toBeNull()
-        ->and(Livewire::test(explode('@', $route->getActionName())[0])->html())->toContain('Index')
+        ->and(Livewire::test(explode('@', $route->getActionName())[0])->html())->toContain($name . ' List')
         ->and(Breadcrumbs::generate('entries.index')->last()->url)->toBe(route('entries.index'));
 
     if ($layout === 'pages') {

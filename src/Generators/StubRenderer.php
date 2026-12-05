@@ -10,6 +10,7 @@ use RuntimeException;
 final class StubRenderer
 {
     private const array TOKENS = [
+        'boolean-badge'   => ['namespace'],
         'number'          => [],
         'json'            => [],
         'floating'        => [],
@@ -72,6 +73,11 @@ final class StubRenderer
         }
 
         $stub = str_replace("\r\n", "\n", $stub);
+        if ($name === 'table' && str_contains($stub, '%{boolean_view}%')) {
+            $required[] = 'boolean_view';
+        } elseif ($name === 'table') {
+            unset($values['boolean_view']);
+        }
         if ($name === 'validation' && !str_contains($stub, '%{class}%')) {
             // Earlier published validation templates used a fixed class declaration.
             $stub = preg_replace('/^(\h*(?:final\h+)?class\h+)ResourceValidation\b/m', '${1}%{class}%', $stub, 1);
