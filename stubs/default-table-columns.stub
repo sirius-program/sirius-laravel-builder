@@ -1,0 +1,46 @@
+<?php
+
+declare(strict_types=1);
+
+namespace App\Traits;
+
+use Illuminate\Database\Eloquent\Model;
+use Sirius\Ui\Table\Column;
+use Sirius\Ui\Table\RowNumberColumn;
+
+trait DefaultTableColumns
+{
+    protected function columns(): array
+    {
+        $model = new (self::MODEL);
+
+        $columns = [];
+        foreach (self::FIELDS as $name => $field) {
+            if (self::visibleField($model, $name)) {
+                $columns[] = new Column($field['table_key'] ?? $name, self::label($field['label']), field: $name, searchable: $field['searchable'], sortable: $field['sortable'],
+                    style: in_array($field['type'], ['number', 'currency'], true) ? 'text-align: right' : '',
+                    view: $field['type'] === 'boolean' ? self::BOOLEAN_VIEW : null,
+                    format: static function (mixed $value, Model $row) use ($name, $field): mixed {
+                        if (!self::visibleField($row, $name)) {
+                            return null;
+                        }
+
+                        if (isset($field['table_key'])) {
+                            $value = $row->getAttribute($name);
+                        }
+
+                        return $field['type'] === 'boolean' ? $value : self::displayValue($value, $field);
+                    });
+            }
+        }
+
+        $label = $this->recordLabel ?? self::label(class_basename($model));
+        $columns = $columns ?: [new Column('_resource', $label, format: static fn (): string => $label)];
+
+        return [
+            new RowNumberColumn(__('No.'), width: '50px', style: 'text-align: center'),
+            ...$columns,
+            new Column('_actions', __('sirius::sirius-ui.table.actions'), view: self::ACTIONS_VIEW, width: defined(static::class.'::ACTIONS_WIDTH') ? constant(static::class.'::ACTIONS_WIDTH') : '160px', style: 'text-align: center'),
+        ];
+    }
+}

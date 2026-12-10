@@ -1,0 +1,4 @@
+$actions = %{actions}%;
+        abort_unless(isset($actions[$operation]), 422);
+
+        app($actions[$operation])->handle($ids);

@@ -84,19 +84,50 @@ final readonly class ResourceArtifacts
 
         $read = new ReadRenderer($resource);
         $forms = new FormRenderer($resource, $this->fields);
-        $traitPath = 'app/Traits/DisplaysFields.php';
 
-        if ($manifest->read($traitPath) === null) {
-            $manifest->add($traitPath, $this->stubs->render('displays-fields', []), null);
-        } else {
-            $manifest->warnings[] = __('Using the existing :trait. If a formatter you need is missing, publish the latest stub with :command.', [
-                'trait'   => $traitPath,
-                'command' => 'php artisan vendor:publish --tag=sirius-builder-display-stub --force',
-                'stub'    => config('sirius-builder.paths.stubs') . '/displays-fields.stub',
-            ]);
+        $sharedFiles = [
+            'Traits/DisplaysFields'      => 'displays-fields',
+            'Traits/DefaultTableColumns' => 'default-table-columns',
+            'Traits/DefaultTableFilters' => 'default-table-filters',
+            'Enums/YesNo'                => 'yes-no',
+            'Enums/Operation'            => 'operation',
+        ];
+        if ($read->mutations() !== []) {
+            $sharedFiles['Traits/ResolvesActionModels'] = 'resolves-action-models';
+        }
+
+        foreach ($sharedFiles as $shared => $stub) {
+            $file = 'app/' . $shared . '.php';
+
+            if ($manifest->read($file) === null) {
+                $manifest->add($file, $this->stubs->render($stub, []), null);
+            } else {
+                $manifest->warnings[] = __('Using the existing :file. Publish the sirius-builder-stubs tag and compare :stub before merging changes.', [
+                    'file' => $file,
+                    'stub' => $stub . '.stub',
+                ]);
+            }
         }
 
         $this->file($manifest, 'app/Livewire/' . $path . '/ResourceTable.php', $read->table($this->stubs));
+        if ($read->mutations() !== []) {
+            $actions = [];
+            foreach ($read->mutations() as $ability => $action) {
+                $actions[] = var_export($ability, true) . ' => ' . $action . '::class';
+            }
+
+            $this->file($manifest, 'app/Actions/' . $path . '/BulkAction.php', $this->stubs->render('action', [
+                'namespace'   => $id->actionNamespace,
+                'class'       => 'BulkAction',
+                'parameters'  => 'string $operation, array $ids',
+                'return_type' => 'void',
+                'body'        => $this->stubs->render('bulk-write', [
+                    'actions' => '[' . implode(', ', $actions) . ']',
+                ]),
+            ]));
+
+            $this->file($manifest, $id->viewPath . '/bulk-actions.blade.php', $this->stubs->render('bulk-actions', ['namespace' => config('sirius-ui.namespace.blade', 'sirius')]));
+        }
         foreach ($resource->fieldPlans as $plan) {
             if ($plan->field->type === FieldType::Boolean) {
                 $this->file($manifest, $id->viewPath . '/boolean-badge.blade.php', $this->stubs->render('boolean-badge', ['namespace' => config('sirius-ui.namespace.blade', 'sirius')]));

@@ -28,3 +28,13 @@ function prepareWizardModel(array $fillable = [], array $guarded = []): string
 
     return $name;
 }
+
+function loadGeneratedTableDefaults(): void
+{
+    foreach (['Traits/DisplaysFields', 'Traits/DefaultTableColumns', 'Traits/DefaultTableFilters', 'Enums/YesNo', 'Enums/Operation'] as $path) {
+        $class = 'App\\' . str_replace('/', '\\', $path);
+        if (!trait_exists($class) && !enum_exists($class)) {
+            require app_path($path . '.php');
+        }
+    }
+}

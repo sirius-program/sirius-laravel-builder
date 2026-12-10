@@ -1,4 +1,5 @@
 @php($value = $column->displayValue($record))
 @if ($value !== null)
-    <x-%{namespace}%::badge :variant="$value ? 'success' : 'danger'" size="sm">{{ $value ? __('Yes') : __('No') }}</x-%{namespace}%::badge>
+    @php($status = \App\Enums\YesNo::from((int) (bool) $value))
+    <x-%{namespace}%::badge :variant="$status->buttonVariant()" size="sm">{{ $status->translatableLabel() }}</x-%{namespace}%::badge>
 @endif

@@ -1,0 +1,83 @@
+<?php
+
+declare(strict_types=1);
+
+namespace App\Traits;
+
+use App\Enums\YesNo;
+use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Database\Eloquent\SoftDeletes;
+use Sirius\Ui\Table\Filter;
+
+trait DefaultTableFilters
+{
+    protected function filters(): array
+    {
+        $filters = [];
+        $model = new (self::MODEL);
+        $yesNo = YesNo::options();
+
+        foreach (self::FIELDS as $name => $field) {
+            if (!self::visibleField($model, $name)) {
+                continue;
+            }
+
+            $key = 'field_' . $name;
+            $label = self::label($field['label']);
+            $type = $field['type'];
+
+            if (in_array($type, ['date', 'time', 'datetime'], true)) {
+                foreach (['start' => '>=', 'end' => '<='] as $bound => $operator) {
+                    $filters[] = new Filter($bound . '_' . $name, __($bound === 'start' ? ':label (Start)' : ':label (End)', ['label' => $label]),
+                        function (Builder $query, string $value) use ($name, $type, $operator): void {
+                            $start = $this->filters['start_' . $name] ?? '';
+                            $end = $this->filters['end_' . $name] ?? '';
+                            abort_if($start !== '' && $end !== '' && $start > $end, 422, __('Start must precede end.'));
+
+                            $format = ['time' => 'H:i', 'date' => 'Y-m-d', 'datetime' => 'Y-m-d H:i:s'][$type];
+                            $local = \DateTimeImmutable::createFromFormat('!' . $format, $value, new \DateTimeZone(config('app.timezone')));
+                            abort_unless($local && $local->format($format) === $value, 422, __('Invalid local date or time.'));
+
+                            if ($type === 'time') {
+                                if ($operator === '>=') {
+                                    $query->whereTime($name, '>=', $value . ':00');
+                                } elseif ($value === '23:59') {
+                                    $query->whereNotNull($name);
+                                } else {
+                                    $query->whereTime($name, '<', $local->modify('+1 minute')->format('H:i:00'));
+                                }
+                            } elseif ($type === 'date') {
+                                $query->whereDate($name, $operator, $value);
+                            } else {
+                                $query->where($name, $operator, $value);
+                            }
+                        }, type: $type);
+                }
+                continue;
+            }
+
+            $options = $type === 'boolean' ? $yesNo : array_map(static fn ($label) => __($label), $field['options'] ?? []);
+            $endpoint = $field['endpoint'] ?? null;
+            $select = $options !== [] || $endpoint !== null;
+
+            $filters[] = new Filter($key, $label, static function (Builder $query, string $value) use ($name, $type): void {
+                if (in_array($type, ['currency', 'number'], true)) {
+                    abort_unless(is_numeric($value), 422, __('Enter a number.'));
+                }
+
+                if (in_array($type, ['currency', 'number', 'select', 'boolean'], true)) {
+                    $query->where($name, $type === 'boolean' ? $value === '1' : $value);
+                } else {
+                    $query->whereLike($name, '%' . $value . '%');
+                }
+            }, type: $select ? 'select' : 'text', options: $options, searchUrl: $endpoint);
+        }
+
+        if (in_array(SoftDeletes::class, class_uses_recursive($model), true)) {
+            // The base query chooses the deletion scope before Sirius applies filters.
+            $filters[] = new Filter('trash', __('Is Trashed?'), static function (): void {}, type: 'select', options: $yesNo, default: (string) YesNo::No->value);
+        }
+
+        return $filters;
+    }
+}

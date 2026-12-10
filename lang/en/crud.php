@@ -16,7 +16,7 @@ return [
     'success'            => 'Success',
     'failed'             => 'Operation failed',
     'failed_operate'     => 'Failed to :operation :subject.',
-    'loading'            => 'Loading�',
+    'loading'            => 'Loading…',
     'dialog_load_failed' => 'Unable to load this dialog. Please try again.',
     'failure_message'    => 'The :resource could not be changed. Refresh the list before trying again.',
     'details'            => ':Resource details',

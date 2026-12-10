@@ -2,9 +2,9 @@
 
 declare(strict_types=1);
 
+use App\Actions\Product\BulkAction;
 use App\Actions\Product\CreateAction;
 use App\Actions\Product\DeleteAction;
-use App\Actions\Product\ForceDeleteAction;
 use App\Actions\Product\RestoreAction;
 use App\Actions\Product\UpdateAction;
 use App\Models\Product;
@@ -102,7 +102,7 @@ if (!Product::query()->whereKey($key)->exists()) {
 }
 
 (new DeleteAction)->handle($key);
-(new ForceDeleteAction)->handle($key);
+(new BulkAction)->handle('forceDelete', [$key]);
 if (Product::withTrashed()->whereKey($key)->exists()) {
     throw new RuntimeException('Permanent deletion failed.');
 }

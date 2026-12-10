@@ -2,6 +2,7 @@
 
 declare(strict_types=1);
 
+use App\Actions\Entry\BulkAction;
 use App\Actions\Entry\CreateAction;
 use App\Actions\Entry\DeleteAction;
 use App\Actions\Entry\ForceDeleteAction;
@@ -10,7 +11,6 @@ use App\Actions\Entry\UpdateAction;
 use App\Livewire\Entry\CreatePage;
 use App\Livewire\Entry\EditPage;
 use App\Policies\ActionEntryPolicy;
-use App\Traits\DisplaysFields;
 use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Auth\GenericUser;
 use Illuminate\Database\Eloquent\Builder;
@@ -37,6 +37,7 @@ use Sirius\LaravelBuilder\Schema\SchemaInspector;
 use Sirius\LaravelBuilder\Support\ActionInput;
 use Sirius\LaravelBuilder\Support\ReadValues;
 use Sirius\LaravelBuilder\Support\ResourceNamer;
+use Symfony\Component\HttpKernel\Exception\HttpException;
 use Tests\Fixtures\ActionEntry;
 use Tests\Support\ArchitectureRules;
 use Tests\Support\FieldFixtures;
@@ -101,9 +102,15 @@ it('executes generated actions with scoped keys, policy decisions and validated 
         ->toMatch('/^ {20}<x-sirius::button type="submit"/m')
         ->toMatch('/^ {8}<\/form>$/m');
 
-    if (!trait_exists(DisplaysFields::class)) {
-        require app_path('Traits/DisplaysFields.php');
-    }
+    loadGeneratedTableDefaults();
+    $resolver = 'app/Traits/ResolvesActionModels.php';
+    require base_path($resolver);
+    $custom = file_get_contents(base_path($resolver)) . "\n// Application customization.\n";
+    file_put_contents(base_path($resolver), $custom);
+    $repeat = $generator->plan($resource, 'entry_key', true, false);
+    expect($repeat->files)->not->toHaveKey($resolver)
+        ->and(implode(' ', $repeat->warnings))->toContain('Using the existing ' . $resolver);
+
     Route::get('/entries', static fn (): string => '')->name('entries.index');
     Route::getRoutes()->refreshNameLookups();
     require app_path('Validation/EntryValidation.php');
@@ -163,6 +170,47 @@ it('executes generated actions with scoped keys, policy decisions and validated 
     app()->setLocale('en');
     $component->set('form.secret_confirmation', 'test')->assertHasNoErrors(['form.secret']);
     $record = $create->handle([...$input, 'admin' => true]);
+
+    $bulk = new BulkAction;
+    $second = $create->handle([...$input, 'name' => 'Bulk test']);
+    $keys = [$record->getKey(), $second->getKey()];
+    sort($keys, SORT_STRING);
+    $vetoBulk = true;
+
+    ActionEntry::deleting(static function (ActionEntry $row) use ($keys, &$vetoBulk): ?bool {
+        return $vetoBulk && $row->getKey() === $keys[1] ? false : null;
+    });
+
+    expect(fn () => $bulk->handle('delete', $keys))->toThrow(RuntimeException::class)
+        ->and(ActionEntry::onlyTrashed()->count())->toBe(0);
+
+    $vetoBulk = false;
+    $allowed = array_diff($allowed, ['delete']);
+    expect(fn () => $bulk->handle('delete', $keys))->toThrow(AuthorizationException::class);
+
+    $allowed[] = 'delete';
+    expect(fn () => $bulk->handle('delete', []))->toThrow(HttpException::class)
+        ->and(fn () => $bulk->handle('delete', ['']))->toThrow(HttpException::class)
+        ->and(fn () => $bulk->handle('delete', [false]))->toThrow(HttpException::class)
+        ->and(fn () => $bulk->handle('delete', [$keys[0], $keys[0]]))->toThrow(HttpException::class)
+        ->and(fn () => $bulk->handle('update', $keys))->toThrow(HttpException::class);
+    $connection = $record->getConnection();
+    $connection->flushQueryLog();
+    $connection->enableQueryLog();
+    $bulk->handle('delete', $keys);
+    $connection->disableQueryLog();
+    $reads = array_filter($connection->getQueryLog(), static fn (array $query): bool => str_starts_with(strtolower($query['query']), 'select'));
+    expect($reads)->toHaveCount(1);
+    $bulk->handle('restore', $keys);
+    $bulk->handle('delete', [$second->getKey()]);
+    expect(fn () => $bulk->handle('delete', $keys))->toThrow(HttpException::class)
+        ->and(fn () => $bulk->handle('restore', $keys))->toThrow(HttpException::class)
+        ->and(ActionEntry::count())->toBe(1);
+
+    $bulk->handle('restore', [$second->getKey()]);
+    $bulk->handle('delete', [$second->getKey()]);
+    $bulk->handle('forceDelete', [$second->getKey()]);
+    expect(fn () => $bulk->handle('delete', $keys))->toThrow(HttpException::class);
 
     $veto = static fn (ActionEntry $entry): ?bool => $entry->name === 'Vetoed' ? false : null;
     ActionEntry::creating($veto);
@@ -228,7 +276,8 @@ it('executes generated actions with scoped keys, policy decisions and validated 
 
     try {
         ActionEntry::addGlobalScope('visible-entries', static fn (Builder $query) => $query->where('name', 'Outside this scope'));
-        expect(fn () => $update->handle($key, $input))->toThrow(ModelNotFoundException::class);
+        expect(fn () => $update->handle($key, $input))->toThrow(ModelNotFoundException::class)
+            ->and(fn () => $bulk->handle('delete', [$key]))->toThrow(HttpException::class);
     } finally {
         ActionEntry::setAllGlobalScopes($scopes);
     }
@@ -292,9 +341,7 @@ it('protects dialog open and submit when a write permission changes', function (
     }
     expect($view)->toMatch('/^ {36}<x-sirius::button type="submit"/m')
         ->toMatch('/^ {24}<\/form>\R {20}@endif\R {16}<\/x-slot:body>/m');
-    if (!trait_exists(DisplaysFields::class)) {
-        require app_path('Traits/DisplaysFields.php');
-    }
+    loadGeneratedTableDefaults();
 
     require app_path('Validation/ProtectedDialogValidation.php');
     require app_path('Livewire/ProtectedDialog/IndexPage.php');

@@ -27,8 +27,12 @@ final readonly class ActionRenderer
         $result = $write ? $model : 'void';
         $trashed = in_array($operation, [Operation::Restore, Operation::PermanentDelete], true);
         $ability = $operation === Operation::PermanentDelete ? 'forceDelete' : $operation->value;
-        $lines = [$create ? $subject . ' = $model;' : $subject . ' = $model->' . ($trashed ? 'onlyTrashed()->' : '') . 'lockForUpdate()->findOrFail($key);'];
-        $lines[] = '';
+        $lines = [];
+
+        if ($write) {
+            $lines[] = $subject . ($create ? ' = $model;' : ' = $model->lockForUpdate()->findOrFail($key);');
+            $lines[] = '';
+        }
 
         if ($resource->policy->enforce) {
             $lines[] = '\Illuminate\Support\Facades\Gate::authorize(' . var_export($ability, true) . ', ' . ($create ? $model . '::class' : $subject) . ');';
@@ -41,14 +45,32 @@ final readonly class ActionRenderer
             $lines[] = 'if (!' . $subject . '->' . $ability . '()) {';
             $lines[] = "    throw new \\RuntimeException(__('sirius-crud.failed'));";
             $lines[] = '}';
+
+            $params = 'int|string|array $key';
+            $scope = $trashed ? '$model->newQuery()->onlyTrashed()' : '$model->newQuery()';
+            $mutation = BladeIndentation::apply(implode("\n", $lines), '    ');
+            $lines = [
+                '$rows = $this->resolveModels(' . $scope . ', $key);',
+                '',
+                'foreach ($rows as ' . $subject . ') {',
+                $mutation,
+                '}',
+            ];
         }
 
         $body = '$model = new ' . $model . ";\n\n        try {\n            ";
-        $body .= ($write ? 'return ' : '') . '$model->getConnection()->transaction(static function () use ($model, ' . $capture . '): ' . $result . " {\n";
-        $body .= '                ' . implode("\n                ", $lines) . "\n            });\n";
+        $body .= ($write ? 'return ' : '') . '$model->getConnection()->transaction(' . ($write ? 'static ' : '') . 'function () use ($model, ' . $capture . '): ' . $result . " {\n";
+        $body .= BladeIndentation::apply(implode("\n", $lines), '                ') . "\n            });\n";
         $body .= '        } catch (\PDOException $exception) {' . "\n            throw new \\RuntimeException(__('sirius-crud.failed_operate', ['operation' => strtolower(__('" . $ability . "')), 'subject' => __('" . $parameterName . "')]), previous: \$exception);\n        }";
 
-        return $this->stubs->render('action', ['namespace' => $resource->identity->actionNamespace, 'class' => $class, 'parameters' => $params, 'return_type' => $result, 'body' => $body]);
+        return $this->stubs->render('action', [
+            'namespace'   => $resource->identity->actionNamespace,
+            'class'       => $class,
+            'traits'      => $write ? '' : "    use \\App\\Traits\\ResolvesActionModels;\n\n",
+            'parameters'  => $params,
+            'return_type' => $result,
+            'body'        => $body,
+        ]);
     }
 
     /** @return list<string> */

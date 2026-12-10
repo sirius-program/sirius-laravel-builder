@@ -2,6 +2,7 @@
 
 declare(strict_types=1);
 
+use App\Enums\YesNo;
 use Illuminate\Support\Facades\Blade;
 use Sirius\LaravelBuilder\Definitions\ColumnDefinition;
 use Sirius\LaravelBuilder\Definitions\EnumDefinition;
@@ -123,6 +124,11 @@ it('renders localized boolean badges and leaves null empty', function (): void {
     app('files')->ensureDirectoryExists(lang_path());
     file_put_contents(lang_path('id.json'), json_encode(['Yes' => 'Ya', 'No' => 'Tidak'], JSON_THROW_ON_ERROR));
     app()->setLocale('id');
+
+    if (!enum_exists(YesNo::class)) {
+        require dirname(__DIR__, 2) . '/stubs/yes-no.stub';
+    }
+
     $blade = (new StubRenderer)->render('boolean-badge', ['namespace' => 'sirius']);
     $column = new Column('active', 'Active');
     $render = static fn (?bool $value): string => Blade::render($blade, ['column' => $column, 'record' => ['active' => $value]]);

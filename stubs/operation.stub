@@ -1,0 +1,58 @@
+<?php
+
+declare(strict_types=1);
+
+namespace App\Enums;
+
+enum Operation: string
+{
+    case Create = 'create';
+    case Read = 'read';
+    case Update = 'update';
+    case Delete = 'delete';
+    case Restore = 'restore';
+    case ForceDelete = 'forceDelete';
+
+    public function translatableLabel(): string
+    {
+        return __('sirius-crud.' . ($this === self::Read ? 'view' : $this->value));
+    }
+
+    public function icon(): string
+    {
+        return 'heroicon-o-' . match ($this) {
+            self::Create => 'plus',
+            self::Read => 'eye',
+            self::Update => 'pencil',
+            self::Delete => 'trash',
+            self::Restore => 'arrow-uturn-left',
+            self::ForceDelete => 'x-circle',
+        };
+    }
+
+    public function buttonVariant(): string
+    {
+        return match ($this) {
+            self::Create => 'primary',
+            self::Restore => 'success',
+            self::Read => 'info',
+            self::Update => 'warning',
+            self::Delete, self::ForceDelete => 'danger',
+        };
+    }
+
+    public function confirmationMessage(int $count): string
+    {
+        return trans_choice('{1} :operation :count selected item?|[2,*] :operation :count selected items?', $count, ['operation' => $this->translatableLabel()]);
+    }
+
+    public function successMessage(int $count): string
+    {
+        return match ($this) {
+            self::Delete => trans_choice('{1} :count item deleted.|[2,*] :count items deleted.', $count),
+            self::Restore => trans_choice('{1} :count item restored.|[2,*] :count items restored.', $count),
+            self::ForceDelete => trans_choice('{1} :count item permanetly deleted.|[2,*] :count items permanetly deleted.', $count),
+            default => trans_choice('{1} :count item changed.|[2,*] :count items changed.', $count)
+        };
+    }
+}

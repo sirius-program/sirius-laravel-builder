@@ -6,7 +6,7 @@ namespace %{namespace}%;
 
 final class %{class}%
 {
-    public function handle(%{parameters}%): %{return_type}%
+%{traits}%    public function handle(%{parameters}%): %{return_type}%
     {
         %{body}%
     }

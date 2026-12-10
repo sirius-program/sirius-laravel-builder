@@ -2,7 +2,6 @@
 
 declare(strict_types=1);
 
-use App\Traits\DisplaysFields;
 use Diglactic\Breadcrumbs\Breadcrumbs;
 use Diglactic\Breadcrumbs\ServiceProvider;
 use Illuminate\Http\Request;
@@ -42,6 +41,7 @@ it('loads generated pages and trails and regenerates without duplicate registrat
 
     $run();
 
+    expect(is_file(app_path('Traits/ResolvesActionModels.php')))->toBeFalse();
     $indexView = file_get_contents(resource_path('views/livewire/' . str($name)->kebab() . '/index.blade.php'));
     $trigger = $layout === 'pages' ? '<x-sirius::button wire:navigate' : '<x-sirius::button data-crud-create';
     expect($indexView)->toMatch('~' . preg_quote($trigger, '~') . '.*<x-sirius::card[^>]*>\s*<x-slot:header>\s*<h2\b[^>]*>.*?</h2>\s*</x-slot:header>\s*<livewire:~s');
@@ -67,9 +67,7 @@ it('loads generated pages and trails and regenerates without duplicate registrat
     expect(class_exists('App\\Validation\\' . $name . 'Validation', false))->toBeTrue()
         ->and(file_get_contents(app_path('Actions/' . $name . '/CreateAction.php')))->toContain('\\App\\Validation\\' . $name . 'Validation::createRules');
 
-    if (!trait_exists(DisplaysFields::class)) {
-        require app_path('Traits/DisplaysFields.php');
-    }
+    loadGeneratedTableDefaults();
 
     foreach (glob(app_path('Livewire/' . $name . '/*.php')) as $file) {
         require_once $file;
@@ -104,14 +102,26 @@ it('loads generated pages and trails and regenerates without duplicate registrat
 
     file_put_contents($languageFile, $custom);
 
-    $traitPath = app_path('Traits/DisplaysFields.php');
-    $customTrait = file_get_contents($traitPath) . "\n// Application customization.\n";
-    file_put_contents($traitPath, $customTrait);
     config()->set('sirius-builder.paths.stubs', 'custom/stubs');
-    $review = $run()->getDisplay();
+    $sharedFiles = [
+        'Traits/DisplaysFields.php'      => 'displays-fields.stub',
+        'Traits/DefaultTableColumns.php' => 'default-table-columns.stub',
+        'Traits/DefaultTableFilters.php' => 'default-table-filters.stub',
+        'Enums/YesNo.php'                => 'yes-no.stub',
+        'Enums/Operation.php'            => 'operation.stub',
+    ];
+    $customized = [];
+    foreach (array_keys($sharedFiles) as $file) {
+        $customized[$file] = file_get_contents(app_path($file)) . '
+// Local customization.';
+        file_put_contents(app_path($file), $customized[$file]);
+    }
 
-    expect($review)->toContain('Using the existing app/Traits/DisplaysFields.php', '--tag=sirius-builder-display-stub --force');
-    expect(file_get_contents($traitPath))->toBe($customTrait);
+    $review = $run()->getDisplay();
+    foreach ($sharedFiles as $file => $stub) {
+        expect($review)->toContain("Using the existing app/{$file}. Publish the sirius-builder-stubs tag and compare {$stub} before merging changes.");
+        expect(file_get_contents(app_path($file)))->toBe($customized[$file]);
+    }
 
     expect(file_get_contents($languageFile))->toBe($custom)
         ->and(file_get_contents(base_path('routes/web.php')))->toBe($web)

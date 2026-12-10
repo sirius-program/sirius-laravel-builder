@@ -34,16 +34,19 @@ final readonly class ReadRenderer
 
         $members = ["\n    public function mount(?string \$id = null, ?string \$recordLabel = null): void\n    {\n        parent::mount(\$id ?? " . var_export($this->feedbackId('table'), true) . ', $recordLabel ?? ' . var_export($this->resourceLabel(true), true) . ");\n    }"];
         if ($this->resource->model->softDeletes) {
-            $query = "(\$this->filters['trash'] ?? '') === 'trashed' ? " . $model . '::onlyTrashed() : ' . $query;
-            $members[] = <<<'PHP'
+            $query = "match (\$this->filters['trash'] ?? '') {\n            '' => $model::withTrashed(),\n            '1' => $model::onlyTrashed(),\n            default => $model::withoutTrashed(),\n        }";
+        }
 
-    protected function filters(): array
-    {
-        return [new \Sirius\Ui\Table\Filter('trash', __('sirius-crud.trash'), static function (Builder $query): void {
-            $query->whereNotNull($query->getModel()->getQualifiedDeletedAtColumn());
-        }, type: 'select', options: ['trashed' => __('sirius-crud.trashed')])];
-    }
-PHP;
+        if ($this->mutations() !== []) {
+            $members[] = $stubs->render('table-bulk', [
+                'model'       => $model,
+                'bulk_view'   => var_export($this->resource->identity->viewName . '.bulk-actions', true),
+                'bulk_action' => '\\' . $this->resource->identity->actionNamespace . '\\BulkAction',
+                'scope'       => $this->resource->model->softDeletes ? 'withTrashed()' : 'query()',
+                'eligibility' => $this->resource->model->softDeletes ? '$operation === \\App\\Enums\\Operation::Delete ? !$row->trashed() : $row->trashed()' : 'true',
+                'permission'  => $this->resource->policy->enforce ? ' && \\Illuminate\\Support\\Facades\\Gate::allows($operation, $row)' : '',
+                'operations'  => '[' . implode(', ', array_map(static fn (string $ability): string => ('\\App\\Enums\\Operation::' . Str::pascal($ability)), array_keys($this->mutations()))) . ']',
+            ]);
         }
 
         foreach ($this->mutations() as $ability => $action) {
@@ -100,8 +103,15 @@ PHP;
                 'sortable'   => !$plan->usesJson() && !in_array($plan->column->type, ['text', 'binary'], true),
             ];
 
+            if ($field->endpoint !== null) {
+                $fields[$field->column]['endpoint'] = $field->endpoint;
+            }
+
             if ($plan->options !== []) {
                 $fields[$field->column]['options'] = array_column($plan->options, 'label', 'value');
+            } elseif ($field->type === FieldType::Select && $field->endpoint === null && $plan->column->enumValues) {
+                $values = array_filter($plan->column->enumValues, static fn (string $value): bool => $value !== '');
+                $fields[$field->column]['options'] = array_combine($values, $values);
             }
 
             if ($plan->column->type === 'decimal' && $plan->column->scale !== null && $plan->column->scale >= 0) {
@@ -170,6 +180,18 @@ PHP;
         $alias = Str::after($this->resource->identity->viewName, 'livewire.') . '.resource-table';
         $sections = ['body' => ["<livewire:$alias :loading=\"false\" />"]];
 
+        if ($this->resource->model->softDeletes) {
+            $sections['body'][] = <<<'BLADE'
+<style>
+    /* Trashed table rows */
+
+    tr:has(> td > [data-crud-trashed]) > td:not(:last-child, :has(.sir-badge)) {
+        color: var(--sir-color-danger);
+    }
+</style>
+BLADE;
+        }
+
         if ($this->resource->layout === Layout::Dialogs) {
             $attributes = BladeIndentation::apply(DialogRenderer::closeAttribute('closeDetail'), '    ');
             $details = $this->detailContents('            ');
@@ -191,6 +213,7 @@ BLADE;
         }
 
         if ($this->mutations() !== []) {
+            $sections['alerts'][] = "<{$tag}alert id=\"" . $this->feedbackId('table-bulk-failure') . '" variant="danger" :title="__(\'sirius-crud.failed\')" :text="__(\'The selection could not be changed.\')" :closable="true" />';
             $sections['alerts'][] = "<{$tag}alert id=\"" . $this->feedbackId('failure') . '" variant="danger" :title="' . $this->message('failed') . '" :text="' . $this->message('failure_message') . '" :closable="true" />';
         }
 
@@ -244,7 +267,9 @@ BLADE;
             $lines[] = $this->whenAllowed($ability, $markup, $ability !== 'delete');
         }
 
-        return '<div class="sir-table-actions" style="justify-content: center">' . "\n"
+        $marker = $this->resource->model->softDeletes ? ' @if ($record->trashed()) data-crud-trashed @endif' : '';
+
+        return '<div class="sir-table-actions" style="justify-content: center"' . $marker . '>' . "\n"
             . BladeIndentation::apply(implode("\n", $lines), '    ') . "\n</div>";
     }
 
@@ -307,12 +332,12 @@ BLADE, $indentation);
     }
 
     /** @return array<string,string> */
-    private function mutations(): array
+    public function mutations(): array
     {
         $result = [];
         foreach ($this->resource->operations->selected as $operation) {
             if (in_array($operation, [Operation::Delete, Operation::Restore, Operation::PermanentDelete], true)) {
-                $ability = $operation === Operation::PermanentDelete ? 'forceDelete' : $operation->value;
+                $ability = Str::camel($operation->value);
                 $result[$ability] = Str::studly($operation->value) . 'Action';
             }
         }

@@ -5,14 +5,17 @@ declare(strict_types=1);
 namespace %{namespace}%;
 
 use Illuminate\Database\Eloquent\Builder;
-use Illuminate\Database\Eloquent\Model;
 use Sirius\Ui\Livewire\Table;
-use Sirius\Ui\Table\Column;
-use Sirius\Ui\Table\RowNumberColumn;
 
 final class ResourceTable extends Table
 {
+    use \App\Traits\DefaultTableColumns;
+    use \App\Traits\DefaultTableFilters;
     use \App\Traits\DisplaysFields;
+
+    private const MODEL = %{model}%::class;
+    private const ACTIONS_VIEW = %{actions_view}%;
+    private const BOOLEAN_VIEW = %{boolean_view}%;
 
     public const array FIELDS = %{fields}%;
 
@@ -24,38 +27,5 @@ final class ResourceTable extends Table
         return %{query}%;
     }
 
-    protected function columns(): array
-    {
-        $model = new %{model}%;
-
-        $columns = [];
-        foreach (self::FIELDS as $name => $field) {
-            if (self::visibleField($model, $name)) {
-                $columns[] = new Column($field['table_key'] ?? $name, self::label($field['label']), field: $name, searchable: $field['searchable'], sortable: $field['sortable'],
-                    style: in_array($field['type'], ['number', 'currency'], true) ? 'text-align: right' : '',
-                    view: $field['type'] === 'boolean' ? %{boolean_view}% : null,
-                    format: static function (mixed $value, Model $row) use ($name, $field): mixed {
-                        if (!self::visibleField($row, $name)) {
-                            return null;
-                        }
-
-                        if (isset($field['table_key'])) {
-                            $value = $row->getAttribute($name);
-                        }
-
-                        return $field['type'] === 'boolean' ? $value : self::displayValue($value, $field);
-                    });
-            }
-        }
-
-        $label = $this->recordLabel ?? self::label(class_basename($model));
-        $columns = $columns ?: [new Column('_resource', $label, format: static fn (): string => $label)];
-
-        return [
-            new RowNumberColumn(__('No.'), width: '50px', style: 'text-align: center'),
-            ...$columns,
-            new Column('_actions', __('sirius::sirius-ui.table.actions'), view: %{actions_view}%, width: '160px', style: 'text-align: center'),
-        ];
-    }
 %{members}%
 }

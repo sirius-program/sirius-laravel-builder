@@ -2,7 +2,6 @@
 
 declare(strict_types=1);
 
-use App\Traits\DisplaysFields;
 use Illuminate\Auth\GenericUser;
 use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Filesystem\Filesystem;
@@ -35,6 +34,11 @@ it('loads scoped index and detail without generating any mutations', function (L
         $table->string('password');
         $table->decimal('price', 8, 2);
         $table->boolean('listed');
+        $table->date('opened')->nullable();
+        $table->boolean('enabled')->default(false);
+        $table->time('opens_at')->nullable();
+        $table->dateTime('published_at')->nullable();
+        $table->integer('category_id')->nullable();
         $table->softDeletes();
     });
 
@@ -46,11 +50,18 @@ it('loads scoped index and detail without generating any mutations', function (L
     foreach ($schema->columns as $column) {
         $type = match ($column->name) {
             'slug','title','internal','secret','__row_number','_actions' => FieldType::Text,
-            'password'                                                   => FieldType::Password, 'price' => FieldType::Number, default => null,
+            'opened'                                                     => FieldType::Date,
+            'opens_at'                                                   => FieldType::Time,
+            'published_at'                                               => FieldType::Datetime,
+            'category_id'                                                => FieldType::Select,
+            'enabled'                                                    => FieldType::Boolean,
+            'password'                                                   => FieldType::Password,
+            'price'                                                      => FieldType::Number,
+            default                                                      => null,
         };
 
         if ($type !== null) {
-            $plans[] = (new FieldPlanner)->plan($schema, $column, $type);
+            $plans[] = (new FieldPlanner)->plan($schema, $column, $type, endpoint: $column->name === 'category_id' ? '/categories' : null);
         }
     }
 
@@ -66,7 +77,7 @@ it('loads scoped index and detail without generating any mutations', function (L
 
     $tableSource = file_get_contents(app_path('Livewire/' . str_replace('\\', '/', $identity->name) . '/ResourceTable.php'));
 
-    expect($tableSource)->toContain('new RowNumberColumn(', "new Column('_actions',")->not->toContain('presentationKey');
+    expect(file_get_contents(app_path('Traits/DefaultTableColumns.php')))->toContain('new RowNumberColumn(', "new Column('_actions',")->not->toContain('presentationKey');
 
     expect(str_replace("\r\n", "\n", $tableSource))->toContain(str_replace("\r\n", "\n", <<<'PHP'
     public const array FIELDS = [
@@ -78,9 +89,7 @@ it('loads scoped index and detail without generating any mutations', function (L
         ],
 PHP));
 
-    if (!trait_exists(DisplaysFields::class)) {
-        require app_path('Traits/DisplaysFields.php');
-    }
+    loadGeneratedTableDefaults();
 
     foreach (glob(app_path('Livewire/' . str_replace('\\', '/', $identity->name) . '/*.php')) as $classFile) {
         require $classFile;
@@ -124,14 +133,19 @@ PHP));
 
     foreach (range(1, 14) as $i) {
         DB::table('listed_entries')->insert([
-            'slug'       => 'entry-' . $i,
-            'title'      => sprintf('Product %02d', $i),
-            'internal'   => 'internal-value',
-            'secret'     => 'hash-value',
-            'password'   => 'password-value',
-            'price'      => '19.90',
-            'listed'     => $i !== 14,
-            'deleted_at' => $i === 13 ? now() : null,
+            'slug'         => 'entry-' . $i,
+            'title'        => sprintf('Product %02d', $i),
+            'internal'     => 'internal-value',
+            'secret'       => 'hash-value',
+            'password'     => 'password-value',
+            'price'        => '19.90',
+            'listed'       => $i !== 14,
+            'opens_at'     => sprintf('08:%02d:30', $i),
+            'published_at' => sprintf('2026-01-01 12:%02d:00', $i),
+            'category_id'  => $i % 2 + 1,
+            'opened'       => sprintf('2026-01-%02d', $i),
+            'enabled'      => $i % 2 === 0,
+            'deleted_at'   => $i === 13 ? now() : null,
         ]);
     }
 
@@ -154,7 +168,21 @@ PHP));
     $component->call('sortBy', 'title')->call('sortBy', 'title')->assertSee('Product 12')->assertDontSee('Product 01');
     $component->set('search', 'Product 03')->assertSee('Product 03')->assertDontSee('Product 12');
     expect($rowNumbers($component->html()))->toBe([1]);
-    $component->set('search', '')->set('filters.trash', 'trashed')->assertSee('Product 13')->assertDontSee('Product 01');
+    $component->set('search', '')->set('filters.trash', '1')->assertSee('Product 13')->assertDontSee('Product 01');
+
+    $component->set('filters.trash', '')->assertSee('Product 13')->assertDontSee('Product 14')
+        ->set('filters.field_enabled', '0')->set('filters.start_opened', '2026-01-03')->set('filters.end_opened', '2026-01-05')
+        ->assertSee('Product 03')->assertSee('Product 05')->assertDontSee('Product 04')
+        ->set('filters.field_price', '19.90')->set('search', '03')->assertSee('Product 03')->assertDontSee('Product 05')
+        ->call('resetFilters')->assertSet('filters.trash', '0');
+
+    $component->set('search', '')->set('filters.end_opens_at', '08:03')->set('filters.start_opens_at', '08:03')
+        ->set('filters.start_published_at', '2026-01-01 12:03:00')->set('filters.end_published_at', '2026-01-01 12:03:00')
+        ->set('filters.field_category_id', '2')->assertSee('Product 03')->assertDontSee('Product 02')
+        ->set('filters.field_category_id', '1')->assertDontSee('Product 03');
+
+    Livewire::test($table)->set('filters.start_opened', '2026-01-07')->set('filters.end_opened', '2026-01-06')->assertStatus(422);
+    Livewire::test($table)->set('filters.field_internal', 'secret')->assertStatus(422);
 
     Livewire::test($table)->call('sortBy', 'internal')->assertStatus(422);
 

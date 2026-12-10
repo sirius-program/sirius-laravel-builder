@@ -1,0 +1,29 @@
+<?php
+
+declare(strict_types=1);
+
+namespace App\Enums;
+
+enum YesNo: int
+{
+    case No = 0;
+    case Yes = 1;
+
+    public function translatableLabel(): string
+    {
+        return __($this->name);
+    }
+
+    public function buttonVariant(): string
+    {
+        return $this === self::Yes ? 'success' : 'danger';
+    }
+
+    public static function options(): array
+    {
+        return [
+            self::Yes->value => self::Yes->translatableLabel(),
+            self::No->value => self::No->translatableLabel(),
+        ];
+    }
+}
