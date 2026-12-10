@@ -26,7 +26,7 @@ final class ArtifactManifest
     public function path(string $relative): string
     {
         $path = realpath($this->root);
-        if ($path === false || !str_ends_with($relative, '.php') || preg_match('~^(vendor|storage|bootstrap/cache)/~i', $relative)) {
+        if ($path === false || (!str_ends_with($relative, '.php') && !str_ends_with($relative, '.json')) || preg_match('~^(vendor|storage|bootstrap/cache)/~i', $relative)) {
             throw new RuntimeException('Invalid generation target: ' . $relative);
         }
 
@@ -63,8 +63,22 @@ final class ArtifactManifest
         return $data;
     }
 
+    public function addConfiguration(string $path, string $json): void
+    {
+        if (!str_ends_with($path, '.json')) {
+            throw new RuntimeException('Use a project-relative .json export path.');
+        }
+
+        $before = $this->read($path);
+        $this->files[$path] = ['before' => $before, 'after' => $json, 'managed' => false];
+    }
+
     public function add(string $path, string $content, ?string $before, bool $managed = false): void
     {
+        if (!str_ends_with($path, '.php')) {
+            throw new RuntimeException('Invalid source target: ' . $path);
+        }
+
         if (in_array(strtolower($path), array_map(strtolower(...), array_keys($this->files)), true)) {
             throw new RuntimeException('Duplicate target: ' . $path);
         }

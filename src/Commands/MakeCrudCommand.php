@@ -9,7 +9,13 @@ use Sirius\LaravelBuilder\Support\Preflight;
 
 final class MakeCrudCommand extends Command
 {
-    protected $signature = 'make:crud {--model= : Select a discovered model by its relative or fully qualified class name} {--check : Check prerequisites without generating files} {--dry-run : Preview generation without writing files}';
+    protected $signature = 'make:crud
+        {--model= : Select a discovered model by its relative or fully qualified class name}
+        {--check : Check prerequisites without generating files}
+        {--export= : Save reviewed decisions to a project-relative JSON file}
+        {--import= : Load a saved JSON configuration}
+        {--overwrite=* : Approve one exact conflicting path per option}
+        {--dry-run : Preview generation without writing files}';
 
     protected $description = 'Generate an action-based Sirius UI resource scaffold';
 
@@ -28,8 +34,11 @@ final class MakeCrudCommand extends Command
             return self::SUCCESS;
         }
 
-        if (!$this->input->isInteractive()) {
-            $this->components->error(__('An interactive terminal is required for the CRUD wizard.'));
+        $import = $this->option('import');
+        $export = $this->option('export');
+        $overwrites = $this->option('overwrite');
+        if (!$this->input->isInteractive() && $import === null) {
+            $this->components->error(__('An interactive terminal is required for the CRUD wizard. Supply --import=path.json for noninteractive generation.'));
 
             return self::FAILURE;
         }
@@ -40,8 +49,17 @@ final class MakeCrudCommand extends Command
                 throw new \InvalidArgumentException(__('Provide a model name with --model, for example --model=User.'));
             }
 
-            return app(CrudWizard::class)->run($this->output, (bool) $this->option('dry-run'), $model);
-        } catch (\InvalidArgumentException|\RuntimeException $exception) {
+            foreach (['import' => $import, 'export' => $export] as $option => $path) {
+                if ($this->input->hasParameterOption('--' . $option, true) && (!is_string($path) || !str_ends_with($path, '.json'))) {
+                    throw new \InvalidArgumentException(__('Provide a project-relative .json path for --:option.', ['option' => $option]));
+                }
+            }
+            if ($import !== null && $model !== null) {
+                throw new \InvalidArgumentException(__('Use --import without --model. The configuration selects the model.'));
+            }
+
+            return app(CrudWizard::class)->run($this->output, (bool) $this->option('dry-run'), $model, $import, $export, $overwrites, $this->input->isInteractive());
+        } catch (\JsonException|\InvalidArgumentException|\RuntimeException $exception) {
             $this->components->error(__($exception->getMessage()));
         }
 

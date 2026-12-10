@@ -1,0 +1,191 @@
+{
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "title": "Sirius Laravel Builder configuration v1",
+    "type": "object",
+    "additionalProperties": false,
+    "required": [
+        "version",
+        "model",
+        "resource",
+        "table",
+        "schema",
+        "fields",
+        "operations",
+        "layout",
+        "routes",
+        "policy",
+        "browser",
+        "breadcrumb"
+    ],
+    "properties": {
+        "version": {
+            "type": "integer",
+            "const": 1
+        },
+        "model": {
+            "type": "string"
+        },
+        "resource": {
+            "type": "string"
+        },
+        "table": {
+            "type": "string"
+        },
+        "schema": {
+            "type": "string",
+            "pattern": "^[a-f0-9]{64}$"
+        },
+        "fields": {
+            "type": "array",
+            "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                    "column",
+                    "label",
+                    "type",
+                    "endpoint",
+                    "enum",
+                    "control",
+                    "confirmation",
+                    "shared",
+                    "create",
+                    "update"
+                ],
+                "properties": {
+                    "column": {
+                        "type": "string"
+                    },
+                    "label": {
+                        "type": "string"
+                    },
+                    "type": {
+                        "type": "string",
+                        "enum": [
+                            "text",
+                            "email",
+                            "password",
+                            "url",
+                            "phone",
+                            "select",
+                            "number",
+                            "boolean",
+                            "currency",
+                            "textarea",
+                            "richtext",
+                            "datetime",
+                            "date",
+                            "time"
+                        ]
+                    },
+                    "endpoint": {
+                        "type": [
+                            "string",
+                            "null"
+                        ]
+                    },
+                    "enum": {
+                        "type": [
+                            "string",
+                            "null"
+                        ]
+                    },
+                    "control": {
+                        "type": [
+                            "string",
+                            "null"
+                        ]
+                    },
+                    "confirmation": {
+                        "type": [
+                            "string",
+                            "null"
+                        ]
+                    },
+                    "shared": {
+                        "type": "string"
+                    },
+                    "create": {
+                        "type": "string"
+                    },
+                    "update": {
+                        "type": "string"
+                    }
+                }
+            }
+        },
+        "operations": {
+            "type": "array",
+            "items": {
+                "type": "string",
+                "enum": [
+                    "create",
+                    "update",
+                    "delete",
+                    "restore",
+                    "force-delete"
+                ]
+            },
+            "uniqueItems": true
+        },
+        "layout": {
+            "type": "string",
+            "enum": [
+                "pages",
+                "dialogs"
+            ]
+        },
+        "routes": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+                "url",
+                "name",
+                "auth"
+            ],
+            "properties": {
+                "url": {
+                    "type": "string"
+                },
+                "name": {
+                    "type": "string"
+                },
+                "auth": {
+                    "type": "boolean"
+                }
+            }
+        },
+        "policy": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+                "enforce",
+                "class",
+                "scaffold"
+            ],
+            "properties": {
+                "enforce": {
+                    "type": "boolean"
+                },
+                "class": {
+                    "type": [
+                        "string",
+                        "null"
+                    ]
+                },
+                "scaffold": {
+                    "type": "boolean"
+                }
+            }
+        },
+        "browser": {
+            "type": "boolean"
+        },
+        "breadcrumb": {
+            "type": [
+                "string",
+                "null"
+            ]
+        }
+    }
+}

@@ -20,6 +20,7 @@ use Sirius\LaravelBuilder\Definitions\ResourceIdentity;
 use Sirius\LaravelBuilder\Definitions\RouteDefinition;
 use Sirius\LaravelBuilder\Discovery\BreadcrumbTargets;
 use Sirius\LaravelBuilder\Discovery\ModelDiscovery;
+use Sirius\LaravelBuilder\Generators\ArtifactManifest;
 use Sirius\LaravelBuilder\Generators\ArtifactWriter;
 use Sirius\LaravelBuilder\Generators\ResourceArtifacts;
 use Sirius\LaravelBuilder\Support\ResourceNamer;
@@ -33,7 +34,8 @@ use function Laravel\Prompts\text;
 
 final class CrudWizard
 {
-    public function run(OutputStyle $output, bool $dryRun = false, ?string $requestedModel = null): int
+    /** @param list<string> $overwrites */
+    public function run(OutputStyle $output, bool $dryRun = false, ?string $requestedModel = null, ?string $import = null, ?string $export = null, array $overwrites = [], bool $interactive = true): int
     {
         $fieldQuestions = new WizardFields(new Factory($output));
         $models = app(ModelDiscovery::class)->discover(base_path(config('sirius-builder.paths.models')));
@@ -49,7 +51,10 @@ final class CrudWizard
 
         $byName = array_column($models, null, 'relativeName');
         $names = array_keys($byName);
+        $saved = $import === null ? null : SavedConfiguration::load($import);
+        $requestedModel = $saved->model ?? $requestedModel;
         $selected = null;
+
         if ($requestedModel !== null) {
             $requestedModel = trim($requestedModel);
             $byClass = array_column($models, null, 'className');
@@ -66,7 +71,7 @@ final class CrudWizard
             $model = new SelectedModel($definition);
 
             do {
-                $resource = text(
+                $resource = $saved->resource ?? text(
                     __('Resource name'),
                     default: $definition->relativeName,
                     required: true,
@@ -81,7 +86,7 @@ final class CrudWizard
                     });
 
                 $table = $model->inspect(
-                    text(
+                    $saved->table ?? text(
                         __('Database table'),
                         default: $model->table(),
                         required: true,
@@ -90,8 +95,15 @@ final class CrudWizard
                 );
 
                 $identity = $namer->identify($definition, $table->table, $resource);
-                [$fields, $guardedColumns] = $fieldQuestions->collect($table, $model, [], false);
-                [$operations, $layout, $routes, $policy, $scaffold, $browser, $breadcrumb] = $this->settings($definition, $identity, $model);
+                if ($saved instanceof SavedConfiguration) {
+                    $saved->verify($definition, $model, $table);
+                    [$fields, $guardedColumns] = $saved->fields($table, $model);
+                    [$operations, $layout, $routes, $policy, $scaffold, $browser] = $saved->settings($definition, $model);
+                    $breadcrumb = $this->breadcrumb($saved);
+                } else {
+                    [$fields, $guardedColumns] = $fieldQuestions->collect($table, $model, [], false);
+                    [$operations, $layout, $routes, $policy, $scaffold, $browser, $breadcrumb] = $this->settings($definition, $identity, $model);
+                }
 
                 do {
                     $review = new ResourceDefinition(
@@ -115,44 +127,23 @@ final class CrudWizard
                     );
 
                     $manifest = (new ResourceArtifacts)->plan($review, $model->routeKey(), $scaffold, $browser);
+                    if ($export !== null) {
+                        $manifest->addConfiguration($export, SavedConfiguration::encode($review, $table, $model, $scaffold, $browser));
+                    }
+
                     (new WizardReview)->display($output, $review, $table, $manifest, $scaffold, $breadcrumb, $guardedColumns);
-                    $next = select(__('Next step'), ['Edit a section' => __('Edit a section'), 'Restart' => __('Restart'), 'Generate' => __('Generate'), 'Cancel' => __('Cancel')], default: 'Cancel');
+                    if ($saved instanceof SavedConfiguration) {
+                        $next = !$interactive || $dryRun || confirm(__('Generate from this configuration?'), false) ? 'Generate' : 'Cancel';
+                    } else {
+                        $next = select(__('Next step'), ['Edit a section' => __('Edit a section'), 'Restart' => __('Restart'), 'Generate' => __('Generate'), 'Cancel' => __('Cancel')], default: 'Cancel');
+                    }
 
                     if ($next === 'Cancel') {
                         return 0;
                     }
 
                     if ($next === 'Generate') {
-                        if ($dryRun) {
-                            $output->writeln(__('Dry run complete. No files written.'));
-
-                            return 0;
-                        }
-
-                        if ($policy->enforce && !$policy->className && !$scaffold) {
-                            throw new InvalidArgumentException(__('Generation blocked by missing policy.'));
-                        }
-
-                        if ($manifest->blockers) {
-                            throw new InvalidArgumentException(__('Resolve the conflicts in the review before generating.'));
-                        }
-
-                        $approved = [];
-                        foreach ($manifest->overwrites() as $target) {
-                            if (!confirm(__('Overwrite :path?', ['path' => $target]), false)) {
-                                $output->writeln(__('Generation cancelled.'));
-
-                                return 0;
-                            }
-                            $approved[] = $target;
-                        }
-
-                        (new ArtifactWriter)->apply($manifest, $approved);
-                        $count = count(array_filter($manifest->files, static fn (array $file): bool => $file['before'] !== $file['after']));
-                        $output->writeln(__('Generation complete: :count files changed.', ['count' => $count]));
-                        $output->writeln(__('Run: :command', ['command' => 'php vendor/bin/pest ' . $identity->testPath]));
-
-                        return 0;
+                        return $this->generate($output, $manifest, $review, $scaffold, $overwrites, $dryRun, $interactive);
                     }
 
                     if ($next === 'Restart') {
@@ -174,6 +165,49 @@ final class CrudWizard
         } while (true);
     }
 
+    /** @param list<string> $overwrites */
+    private function generate(OutputStyle $output, ArtifactManifest $manifest, ResourceDefinition $resource, bool $scaffold, array $overwrites, bool $dryRun, bool $interactive): int
+    {
+        if ($resource->policy->enforce && !$resource->policy->className && !$scaffold) {
+            throw new InvalidArgumentException(__('Generation blocked by missing policy.'));
+        }
+
+        if ($manifest->blockers) {
+            throw new InvalidArgumentException(__('Resolve the conflicts in the review before generating.'));
+        }
+
+        $conflicts = $manifest->overwrites();
+        if (array_diff($overwrites, $conflicts) || count(array_unique($overwrites)) !== count($overwrites)) {
+            throw new InvalidArgumentException(__('Use --overwrite only once per exact conflicting path listed in the review.'));
+        }
+
+        if ($dryRun) {
+            $output->writeln(__('Dry run complete. No files written.'));
+
+            return 0;
+        }
+
+        $approved = $overwrites;
+        foreach (array_diff($conflicts, $approved) as $target) {
+            if (!$interactive) {
+                throw new InvalidArgumentException(__('Review the conflict and explicitly approve --overwrite=:path.', ['path' => $target]));
+            }
+            if (!confirm(__('Overwrite :path?', ['path' => $target]), false)) {
+                $output->writeln(__('Generation cancelled.'));
+
+                return 0;
+            }
+            $approved[] = $target;
+        }
+
+        (new ArtifactWriter)->apply($manifest, $approved);
+        $count = count(array_filter($manifest->files, static fn (array $file): bool => $file['before'] !== $file['after']));
+        $output->writeln(__('Generation complete: :count files changed.', ['count' => $count]));
+        $output->writeln(__('Run: :command', ['command' => 'php vendor/bin/pest ' . $resource->identity->testPath]));
+
+        return 0;
+    }
+
     /** @return array{OperationSelection,Layout,RouteDefinition,PolicyDefinition,bool,bool,string} */
     private function settings(ModelDefinition $definition, ResourceIdentity $identity, SelectedModel $model): array
     {
@@ -182,8 +216,7 @@ final class CrudWizard
         $operations = multiselect(__('Write operations'), $available, default: $available);
         $url = text(__('Resource URL'), default: '/' . trim(config('sirius-builder.routes.prefix') . $identity->routes->urlPrefix, '/'), required: true, validate: fn (string $s): ?string => preg_match('~^/(?:[\w-]+/)*[\w-]+$~D', $s) ? null : __('Use an absolute static path.'));
         $prefix = text(__('Route name prefix'), default: config('sirius-builder.routes.name_prefix') . $identity->routes->namePrefix, required: true, validate: fn (string $s): ?string => preg_match('/^[\w-]+(?:\.[\w-]+)*\.?$/D', $s) ? null : __('Use dot-separated route names.'));
-        $middleware = config('sirius-builder.routes.middleware', ['auth']);
-        $middleware = confirm(__('Require authentication?'), true) ? array_unique([...$middleware, 'auth']) : array_filter($middleware, fn (string $item): bool => $item !== 'auth' && !str_starts_with($item, 'auth:'));
+        $middleware = SavedConfiguration::middleware(confirm(__('Require authentication?'), true));
         $enforce = confirm(__('Enforce model policy?'), true);
         $policy = $model->policy();
         $scaffold = $enforce && !$policy && confirm(__('Plan a deny-by-default policy?'), true);
@@ -192,7 +225,7 @@ final class CrudWizard
         return [
             new OperationSelection($definition->softDeletes, array_map(Operation::from(...), $operations)),
             $layout,
-            new RouteDefinition($url, rtrim($prefix, '.') . '.', array_values($middleware)),
+            new RouteDefinition($url, rtrim($prefix, '.') . '.', $middleware),
             new PolicyDefinition($enforce, $policy),
             $scaffold,
             $browser,
@@ -200,7 +233,25 @@ final class CrudWizard
         ];
     }
 
-    private function breadcrumb(): string
+    private function breadcrumb(?SavedConfiguration $saved = null): string
+    {
+        $targets = $this->breadcrumbTargets();
+        if ($saved instanceof SavedConfiguration) {
+            if ($saved->breadcrumb === null && is_string($targets)) {
+                return $targets;
+            }
+            if (is_array($targets) && in_array($saved->breadcrumb, $targets, true)) {
+                return $saved->breadcrumb;
+            }
+
+            throw new InvalidArgumentException(__('Breadcrumb targets changed. Review and export the resource again.'));
+        }
+
+        return is_string($targets) ? $targets : (count($targets) > 1 ? select(__('Breadcrumb target'), $targets) : $targets[0]);
+    }
+
+    /** @return list<string>|string */
+    private function breadcrumbTargets(): array|string
     {
         if (!app()->bound(Manager::class)) {
             return 'package unavailable';
@@ -214,6 +265,6 @@ final class CrudWizard
 
         $targets = (new BreadcrumbTargets)->discover(base_path(), $files);
 
-        return count($targets) > 1 ? select(__('Breadcrumb target'), $targets) : ($targets[0] ?? 'disabled');
+        return $targets ?: 'disabled';
     }
 }
