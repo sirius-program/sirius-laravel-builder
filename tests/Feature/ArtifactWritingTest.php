@@ -34,7 +34,7 @@ it('loads generated pages and trails and regenerates without duplicate registrat
     $before = file_get_contents(base_path('routes/web.php'));
     $preview = $run(['--dry-run' => true])->getDisplay();
 
-    expect($preview)->toContain('Create app/Traits/DisplaysFields.php')->not->toContain('Using the existing app/Traits/DisplaysFields.php');
+    expect($preview)->toContain('Create app/Traits/DisplaysFields.php', 'pestphp/pest-plugin-browser', 'tests/Pest.php')->not->toContain('Using the existing app/Traits/DisplaysFields.php');
 
     expect(file_get_contents(base_path('routes/web.php')))->toBe($before)
         ->and(is_dir(app_path('Livewire/' . $name)))->toBeFalse();
@@ -60,6 +60,7 @@ it('loads generated pages and trails and regenerates without duplicate registrat
 
     foreach (['Feature', 'Browser'] as $suite) {
         $file = base_path('tests/' . $suite . '/' . str_replace('\\', '/', $testGroup) . '/' . $name . 'Test.php');
+        expect(file_get_contents($file))->toContain('crudFixture', 'crudInput')->not->toContain('DeleteAction', 'BulkAction', 'Sirius\\LaravelBuilder', '->skip(');
         expect(file_get_contents($file))->toContain('namespace Tests\\' . $suite . '\\' . $testGroup . ';');
     }
 

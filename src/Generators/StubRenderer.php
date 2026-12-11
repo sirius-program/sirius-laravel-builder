@@ -34,7 +34,7 @@ final class StubRenderer
         'action'                 => ['namespace', 'class', 'parameters', 'return_type', 'body'],
         'livewire'               => ['namespace', 'class', 'members', 'view'],
         'view'                   => ['content'],
-        'pest'                   => ['namespace', 'description', 'body'],
+        'pest'                   => ['namespace', 'model', 'access', 'input', 'prepare', 'tests'],
         'breadcrumb'             => ['name', 'parameters', 'body'],
         'field'                  => ['namespace', 'component', 'id', 'binding', 'label', 'attributes'],
     ];

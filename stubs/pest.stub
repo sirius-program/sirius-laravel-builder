@@ -4,6 +4,45 @@ declare(strict_types=1);
 
 namespace %{namespace}%;
 
-it(%{description}%, function (): void {
-    %{body}%
+use %{model}% as Subject;
+
+beforeEach(function (): void {
+    $connection = (new Subject)->getConnection();
+    $level = $connection->transactionLevel();
+    $connection->beginTransaction();
+    $this->beforeApplicationDestroyed(static fn () => $connection->rollBack($level));
+
+%{access}%    // Customize these examples for required relationships, tenant scopes and domain rules.
+    $this->crudInput = static function (): array {
+        $token = bin2hex(random_bytes(6));
+
+        return [
+%{input}%
+        ];
+    };
+
+    $this->crudFixture = function (): Subject {
+        if (method_exists(Subject::class, 'factory')) {
+            try {
+                $factory = Subject::factory();
+            } catch (\Error $error) {
+                $expected = \Illuminate\Database\Eloquent\Factories\Factory::resolveFactoryName(Subject::class);
+                if ($error->getMessage() !== 'Class "' . $expected . '" not found') {
+                    throw $error;
+                }
+            }
+            if (isset($factory)) {
+                return $factory->create();
+            }
+        }
+
+        $attributes = ($this->crudInput)();
+%{prepare}%
+        $subject = new Subject;
+        $subject->forceFill($attributes)->saveOrFail();
+
+        return $subject;
+    };
 });
+
+%{tests}%

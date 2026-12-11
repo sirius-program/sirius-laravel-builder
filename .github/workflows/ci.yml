@@ -205,6 +205,10 @@ jobs:
             - name: Run complete checks on selected database
               run: composer test
 
+            - name: Execute generated Pest suites in an isolated Laravel application
+              if: matrix.database == 'sqlite'
+              run: composer test:generated
+
             - name: Exercise generated CRUD after a production Composer install
               if: matrix.database == 'mysql'
               run: composer test:deployment

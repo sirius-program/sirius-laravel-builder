@@ -22,7 +22,7 @@ final readonly class ResourceArtifacts
     public function plan(ResourceDefinition $resource, string $routeKey, bool $scaffold, bool $browser): ArtifactManifest
     {
         $manifest = new ArtifactManifest(base_path());
-        $this->checkDependencies($manifest, $resource);
+        $this->checkDependencies($manifest, $resource, $browser);
 
         $root = rtrim(str_replace('\\', '/', base_path()), '/') . '/';
         $languagePath = str_replace('\\', '/', lang_path('en/sirius-crud.php'));
@@ -313,7 +313,7 @@ final readonly class ResourceArtifacts
             }
         }
 
-        $index = var_export($id->routes->namePrefix . 'index', true);
+        $tests = new PestRenderer($resource, $this->stubs, $scaffold);
         $testPaths = [$id->testPath];
         if ($browser) {
             $testPaths[] = 'tests/Browser/' . Str::after($id->testPath, 'tests/Feature/');
@@ -322,11 +322,7 @@ final readonly class ResourceArtifacts
         foreach ($testPaths as $testPath) {
             $feature = $testPath === $id->testPath;
             $namespace = 'Tests\\' . str_replace('/', '\\', Str::after(dirname($testPath), 'tests/'));
-            $this->file($manifest, $testPath, $this->stubs->render('pest', [
-                'namespace'   => $namespace,
-                'description' => var_export($feature ? 'registers ' . $owner . ' routes' : 'opens ' . $owner, true),
-                'body'        => $feature ? 'expect(\\Illuminate\\Support\\Facades\\Route::has(' . $index . '))->toBeTrue();' : 'visit(route(' . $index . '))->assertNoJavaScriptErrors();',
-            ]));
+            $this->file($manifest, $testPath, $tests->render($namespace, !$feature));
         }
 
         $group = '\Illuminate\Support\Facades\Route::group([' . "'sirius_builder' => " . $literal . ", 'middleware' => " . var_export($id->routes->middleware, true) . "], static function (): void {\n" . implode("\n", $routes) . "\n});";
@@ -339,7 +335,7 @@ final readonly class ResourceArtifacts
         return $manifest;
     }
 
-    private function checkDependencies(ArtifactManifest $manifest, ResourceDefinition $resource): void
+    private function checkDependencies(ArtifactManifest $manifest, ResourceDefinition $resource, bool $browser): void
     {
         $required = ['sirius/ui'];
 
@@ -356,13 +352,31 @@ final readonly class ResourceArtifacts
 
         $composerPath = base_path('composer.json');
         $composer = is_file($composerPath) ? json_decode((string) file_get_contents($composerPath), true, flags: JSON_THROW_ON_ERROR) : [];
+        $installed = array_keys(($composer['require-dev'] ?? []) + ($composer['require'] ?? []));
         $production = array_keys($composer['require'] ?? []);
         $lockPath = base_path('composer.lock');
 
         if (is_file($lockPath)) {
             $lock = json_decode((string) file_get_contents($lockPath), true, flags: JSON_THROW_ON_ERROR);
+            $installed = array_column([...($lock['packages'] ?? []), ...($lock['packages-dev'] ?? [])], 'name');
             $production = array_column($lock['packages'], 'name');
         }
+
+        if (!in_array('pestphp/pest', $installed, true) || !is_file(base_path('tests/Pest.php'))) {
+            $manifest->warnings[] = __('Set up Pest and bind the Laravel test case in tests/Pest.php before running generated tests.');
+        }
+        if ($browser) {
+            if (!in_array('pestphp/pest-plugin-browser', $installed, true)) {
+                $manifest->warnings[] = __('Browser tests require pestphp/pest-plugin-browser. Install a compatible version manually.');
+            }
+            $manifest->warnings[] = __('Configure tests/Browser with the Laravel test case, Playwright, Chromium and built assets before running browser tests.');
+        }
+        foreach ($resource->fieldPlans as $plan) {
+            if ($plan->field->endpoint !== null || in_array('exists', array_column($plan->validation->constraints, 'kind'), true)) {
+                $manifest->warnings[] = __('Customize the test fixture for :column with an authorized related model or endpoint option.', ['column' => $plan->field->column]);
+            }
+        }
+        $manifest->warnings[] = __('Review crudInput and crudFixture in generated tests for domain rules, omitted required columns and tenant access.');
 
         foreach (array_diff($required, $production) as $package) {
             $manifest->blockers[] = __('Install the production dependency before generating: composer require :package', ['package' => $package]);
